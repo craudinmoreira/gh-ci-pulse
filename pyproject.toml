@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ci-pulse"
+version = "0.2.0"
+description = "Terminal dashboard with live CI progress (GitHub Actions and GitLab CI) and history-based ETAs."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "craudinmoreira" }]
+dependencies = []
+classifiers = [
+    "Environment :: Console",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Build Tools",
+]
+
+[project.urls]
+Homepage = "https://github.com/craudinmoreira/gh-ci-pulse"
+
+[project.scripts]
+ci-pulse = "ci_pulse.cli:run"
+
+[tool.setuptools]
+packages = ["ci_pulse"]

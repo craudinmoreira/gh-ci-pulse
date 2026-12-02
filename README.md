@@ -1,0 +1,299 @@
+# ci-pulse
+
+A terminal dashboard (TUI) showing the **live** CI progress of every PR/MR in a
+repository, grouped by author. Works with **GitHub Actions** (through `gh`) and
+**GitLab CI** (through `glab`), on Linux, macOS and Windows.
+
+Each job is a bar split into its steps, and the width of each segment (and of each
+bar) is proportional to that step's **historical median**: at a glance you see where
+every pipeline is and how long is left.
+
+```
+ ci-pulse  acme/app · CI  filter: all
+runners @build-01 #42 test · @github ×2 · ⏳gpu ×1
+
+● alice (2, 1 running)
+  ▶ #42 feat: add export to CSV                                 5m12s · ETA ~6m30s
+      lint    ███████████████████▓▓▒▒▒░░░░░░░ ▶ Run linter 0m40s/1m10s · ~3m02s left
+      test    ██████████████▓▒▒▒▒░░░░░░░░░░░░░░░░░░░░░░░░░ ▶ Run tests 2m01s/7m10s · ~6m30s left
+      build   ████████████████████ ✓ 4m01s (med 4m15s)
+      docs ✓ · changelog ✓
+  ✓ #37 fix: handle empty config                                            11m21s
+      …
+● push · main (1)
+  …
+```
+
+No dependencies beyond Python 3.9+ (standard library only) and your provider's CLI,
+already logged in: [`gh`](https://cli.github.com/) for GitHub or
+[`glab`](https://gitlab.com/gitlab-org/cli) for GitLab.
+
+## Installation
+
+**As a `gh` extension** (GitHub; Linux, macOS and Windows):
+
+```sh
+gh extension install craudinmoreira/gh-ci-pulse
+gh ci-pulse --version
+```
+
+**As a standalone `ci-pulse` command** (GitHub or GitLab, no `gh` needed):
+
+```sh
+pipx install git+https://github.com/craudinmoreira/gh-ci-pulse
+# or: uv tool install git+https://github.com/craudinmoreira/gh-ci-pulse
+ci-pulse --version
+```
+
+Both accept the same commands; in the examples below, replace `gh ci-pulse` with
+`ci-pulse` if you installed it with pipx/uv.
+
+Per-OS notes:
+
+- **macOS:** the system `python3` (Xcode Command Line Tools, 3.9) is enough.
+- **Windows:** needs Python 3.9+ in PATH (`python` or the `py` launcher) and an
+  ANSI-capable terminal (Windows Terminal, or the Windows 10+ console). The `gh`
+  extension runs through Git for Windows' `sh`, which ships with Git. To force an
+  interpreter: `CI_PULSE_PYTHON=C:\path\to\python.exe`.
+
+## Usage
+
+```sh
+cd my-project
+gh ci-pulse init --workflow ci.yml --workflow deploy.yml  # writes .ci-pulse.toml at the repo root
+gh ci-pulse init --workflow ci.yml --global    # or in the user config folder (project untouched)
+gh ci-pulse calibrate                          # reads the latest green runs and writes the profile
+gh ci-pulse                                    # live panel (only my PRs)
+gh ci-pulse --all                              # everyone's PRs
+gh ci-pulse --once --all                       # a single frame, no colour when not a TTY
+gh ci-pulse profile                            # show the calibrated profile
+gh ci-pulse metrics                            # history: runners, jobs, failures
+```
+
+Keys in the panel: `m` toggles mine/all, `r` refreshes now, `c` reloads the profile
+from disk (after a `calibrate` in another terminal), `q` quits.
+
+`-R owner/repo` runs outside the project directory (the repo URL works too).
+
+## GitLab
+
+The provider is detected from the `origin` remote: a host with "gitlab" in its name
+uses `glab`. For a self-managed instance with another name, pass `--provider gitlab`
+(and, outside the repo, `--hostname`), or set `CI_PULSE_PROVIDER=gitlab`.
+
+```sh
+glab auth login                               # once
+cd my-project
+ci-pulse init                                 # no --workflow needed: it is .gitlab-ci.yml
+ci-pulse calibrate
+ci-pulse --all
+ci-pulse --once -R https://gitlab.example.com/group/sub/project   # from outside the repo
+```
+
+How GitLab shows up in the panel:
+
+| GitLab | In the panel |
+|---|---|
+| pipeline | run (one `[[workflows]]` with `file = ".gitlab-ci.yml"`) |
+| job | bar; the API does not expose the script's steps, so each job is **one** segment and the bar measures the whole job |
+| merge request | PR (`#iid`, title, author, draft); a branch pipeline with an open MR is joined to the MR too |
+| shared runner | `@gitlab` |
+| own runner | `@runner-description`; a `pending` job without a runner shows `⏳tags` |
+| pipeline started from the web UI | grouped under whoever started it |
+
+Events use GitHub's names: `pull_request` (MR pipeline), `push`, `workflow_dispatch`
+(web), `schedule`, `api`, `trigger`… Example in
+[`examples/ci-pulse.gitlab.toml`](examples/ci-pulse.gitlab.toml). With sequential
+stages, set `sequential = true` (`init` detects it).
+
+## Reading the bar
+
+| Symbol | Step state |
+|---|---|
+| green `█` | done (alternating shades mark the split between steps) |
+| yellow `█` + `▒` | running: the filled part is `elapsed / median` |
+| grey `░` | pending |
+| red `█` | failed |
+| `·` | skipped |
+
+- **Segment width** = the step's historical median. A step with no history (new or
+  renamed) uses `default_step_seconds` until the next calibration, and the job is
+  marked "(no history)" if the job itself is not in the profile.
+- **Bar length** = the job's expected duration, on the same scale for every line: the
+  longest job takes the full width.
+- **Job ETA** = medians of the pending steps + what is left of the current step (if
+  the current step is already past its median, `+Xs` is shown). **Run ETA** = the
+  largest job ETA, since jobs run in parallel (or the sum, with `sequential = true`).
+- A queued job (no steps yet) uses the profile's steps.
+- A run whose bar jobs were all skipped shows "all jobs skipped" (or
+  "draft: jobs skipped" for a draft PR).
+- Finished runs stay on screen for `linger_minutes` with their final result.
+
+## Runners
+
+Each job shows the runner that picked it up (`@build-01`; the provider's own runners
+show as `@github` or `@gitlab`). Until a runner takes the job, `⏳` shows the
+requested labels/tags (`⏳gpu·arm64`, without the generic `self-hosted`/`Linux`). At
+the top, the `runners` line shows, for **all** PRs (regardless of the filter), who is
+busy with what, how many jobs run on provider runners and how many wait for a runner,
+per label. A run that only has jobs without a runner shows "waiting for runner …"
+instead of the ETA.
+
+This comes from each job's data, with no extra permissions. The list of idle or
+offline runners would need admin rights on the repository and is not queried.
+
+## Historical profile
+
+`gh ci-pulse calibrate` fetches the workflow's last `profile.runs` **successful** runs
+and computes, per job and per step, the **median** and **p75** duration (successful
+steps only). Recalibrate when the CI changes or to refresh the numbers; a weekly
+schedule works well (cron, launchd or Task Scheduler):
+
+```sh
+0 8 * * 1  cd ~/my-project && gh ci-pulse calibrate >/dev/null
+```
+
+**Runner class:** the profile keeps provider runners (`github-hosted`,
+`gitlab-hosted`) and `self-hosted` apart, because the same step may take twice as
+long on your own runner. A class with fewer than 3 samples falls back to the
+all-runners aggregate (`*`).
+
+By default the profile lives in the user cache folder (see [Files](#files)). To share
+it with your team, set `profile.path` in `.ci-pulse.toml` (relative to the repo root)
+and commit the file.
+
+## History and metrics (`gh ci-pulse metrics`)
+
+The panel records in SQLite every run it sees finish (run and all jobs completed),
+with each job's runner, queue time, duration, result and steps. For the past, `sync`
+fetches finished runs from the API. One database serves every repository (`repo`
+column), one per provider (`gh ci-pulse metrics path` shows where).
+
+```sh
+gh ci-pulse metrics sync --days 30        # workflows in the .toml; --all-workflows for all
+gh ci-pulse metrics                       # report: runners, jobs per runner, failures
+gh ci-pulse metrics --days 7 --job "Unit tests"
+gh ci-pulse metrics export --out ./csv    # tables and views as CSV
+gh ci-pulse metrics query "SELECT * FROM v_runner_summary"
+```
+
+The report shows, per runner: jobs, successes, failures (and how many were
+**infrastructure** failures: runner preparation, containers, checkout/setup or a lost
+runner; on GitLab, from `failure_reason`), cancellations, success rate, busy time and
+median queue time; per job × runner: median, mean and p75 of green jobs; and the
+steps where self-hosted runners fail most.
+
+**Sync cost:** 1 call per finished run not yet recorded (plus the listing, day by
+day, because the GitHub API caps each filter at 1000 results). Recorded runs are
+never fetched again, so a daily sync only costs one day. Sync stops when the token's
+remaining quota drops below `--rate-floor` (default 1000), and whatever is left goes
+into the next one. Re-runs record the jobs of every attempt.
+
+**For dashboards:** open the file in Grafana (SQLite plugin), Metabase, DuckDB or
+Datasette, or export CSV. Raw tables (`runs`, `jobs`, `steps`, ISO UTC timestamps)
+and aggregated views, recreated on every open:
+
+| View | One row per |
+|---|---|
+| `v_jobs` | job + run data (event, branch, PR, actor), local `day`, `outcome`, `failure_kind` (`infra`/`code`) |
+| `v_runner_summary` | runner: jobs, success, failure, infra failure, cancelled, rate, busy, avg queue |
+| `v_gate_by_runner` | job × runner: n, success/failure, avg/min/max green duration, queue |
+| `v_step_by_runner` | step × runner: avg green duration, failures |
+| `v_runner_daily` | day × runner: jobs, failures, busy time |
+| `v_failed_steps` | runner × job × failed step, with its kind |
+| `v_billable_daily` | day × runner class: minutes rounded up per job (as GitHub bills) |
+| `v_run_daily` | day × workflow: runs, success, failure, re-runs, avg duration |
+
+Turn off recording from the panel with `[metrics] enabled = false`; `[metrics] path`
+changes the file.
+
+## Configuration (`.ci-pulse.toml`)
+
+Lookup order: `--config`, `<repo root>/.ci-pulse.toml`, and the personal file in the
+user config folder (`<owner>__<repo>.toml`; see [Files](#files)). Examples in
+[`examples/`](examples/).
+
+A file follows **one or more workflows** (`[[workflows]]`, each with its jobs and its
+profile). Top-level keys apply to all of them; each `[[workflows]]` may override
+them. With more than one workflow, each run shows its label (`[CI]`, `[Deploy]`). The
+older format, with top-level `workflow` + `[[jobs]]`, is still accepted.
+
+| Key | Default | What it does |
+|---|---|---|
+| `linger_minutes` | `20` | how long a finished run stays on screen |
+| `interval_seconds` | `30` | seconds between API polls (top level) |
+| `default_step_seconds` | `10` | weight of a step with no history |
+| `hide_steps` | `["^Complete job$"]` | regexes of steps left out of the bar (and the ETA) |
+| `runner_strip` | `[]` | regexes stripped from runner names on screen (e.g. `"^my-project-"`) |
+| `profile.runs` | `50` | green runs used for calibration |
+| `profile.path` | user cache | where to write/read the profile (only with a single workflow) |
+| `metrics.enabled` | `true` | the panel records finished runs in the history |
+| `metrics.path` | user data folder | history database |
+| `[[workflows]]` `file` | (required) | file in `.github/workflows/` (GitLab: `.gitlab-ci.yml`) |
+| `[[workflows]]` `label` | the file | short name on screen |
+| `[[workflows]]` `events` | `["*"]` | run events shown (`"*"` = any) |
+| `[[workflows]]` `sequential` | `false` | jobs chained by `needs`/stages: the run ETA adds up the remaining jobs instead of taking the largest |
+| `[[workflows.jobs]]` `name`/`alias` | generated by `init` | jobs shown as bars, in order; the others go on the compact line |
+
+`gh ci-pulse init --workflow a.yml --workflow b.yml` builds the configuration from
+each workflow's last 5 green runs: jobs that took 20 s or more in any of them become
+bars, the alias is the first unused word of the name, the label is the workflow name
+without any parenthesised part, and `sequential` is turned on when jobs do not
+overlap in time.
+
+A manually triggered deploy (`workflow_dispatch`, or "Run pipeline" on GitLab) is
+grouped under whoever triggered it (and counts as "mine"); other runs without a PR
+are grouped as `event · branch`.
+
+## Files
+
+| | Linux / macOS | Windows |
+|---|---|---|
+| personal configuration | `~/.config/gh-ci-pulse/` | `%APPDATA%\gh-ci-pulse\` |
+| profiles (cache) | `~/.cache/gh-ci-pulse/` | `%LOCALAPPDATA%\gh-ci-pulse\cache\` |
+| history (SQLite) | `~/.local/share/gh-ci-pulse/` | `%LOCALAPPDATA%\gh-ci-pulse\` |
+
+`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` take precedence on any OS.
+GitLab files get a `gitlab__` prefix (and the history goes to
+`metrics-gitlab.sqlite`), so they never clash with a GitHub repo of the same name.
+
+## How it polls and what it costs
+
+It polls the REST API with your CLI's token (nothing is installed in the repository
+or organization, no pipeline is triggered and no CI minutes are used; it only makes
+`GET` requests). One thread polls every `interval_seconds`; the screen redraws every
+second from the latest snapshot, without calling the API.
+
+Per cycle: 1 call per workflow to list runs + 1 per **running** run (jobs of a
+finished run are fetched once) + the list of open PRs/MRs every 60 s. Recording the
+history costs no extra calls, except for re-runs (1 call for the earlier attempts).
+
+**Conditional requests (ETag):** every response keeps its `ETag`; the next identical
+call sends `If-None-Match`, and if nothing changed the server answers **304**. On
+GitHub a 304 **does not count** against the token's 5,000/hour limit. In practice an
+idle panel, or a run sitting in a long step, costs almost nothing; only calls whose
+result changed are paid for. The footer shows `API: <left>/<limit>, <304s>/<calls>
+free` (GitLab only reports the limit when the instance enforces one).
+
+Ceiling on GitHub (with no 304s at all), at a 30 s interval: ~180/h idle, ~420/h with
+3 runs in progress, ~1,300/h with 10. The limit is per user and shared with
+everything else that uses your `gh`.
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 -m ci_pulse --help        # run straight from the clone
+```
+
+Layout: `api.py` (client base: CLI call, ETag, rate limit), `github.py` /
+`gitlab.py` (one per provider; GitLab is translated into GitHub's shape),
+`providers.py` (provider detection), `paths.py` (per-OS folders), `_toml.py` (TOML
+reader for Python < 3.11), `profile.py` (calibration, pure), `metrics.py` (SQLite
+history, sync and report), `model.py` (display state, pure, takes `now`),
+`render.py` (ANSI), `tui.py` (alternate screen and keyboard, POSIX and Windows),
+`cli.py` (commands).
+
+## License
+
+[MIT](LICENSE)

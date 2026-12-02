@@ -1,0 +1,50 @@
+# ci-pulse: project configuration (GitHub Actions)
+repo = "acme/app"
+linger_minutes = 20            # how long a finished run stays on screen
+interval_seconds = 30          # seconds between API polls
+default_step_seconds = 10      # weight of a step with no history
+hide_steps = ["^Complete job$"]   # regexes of steps left out of the bar
+runner_strip = ["^acme-"]      # regexes stripped from runner names
+
+[profile]
+runs = 50                      # green runs used by `calibrate`
+# path = ".ci-pulse.profile.json"   # uncomment to version the profile in the repo
+
+[metrics]
+enabled = true                # the panel records finished runs in the history (SQLite)
+# path = "ci-pulse-metrics.sqlite"   # default: user data folder
+
+# ---------------------------------------------------------------------------
+[[workflows]]
+file = "ci.yml"            # file in .github/workflows/
+label = "CI"
+events = ["*"]   # "*" = any event
+sequential = false   # jobs chained by needs: ETA adds up
+# Jobs shown as bars (in order). The others go on a compact line.
+
+[[workflows.jobs]]
+name = "Lint"
+alias = "lint"
+
+[[workflows.jobs]]
+name = "Unit tests"
+alias = "test"
+
+[[workflows.jobs]]
+name = "Build image"
+alias = "build"
+
+# ---------------------------------------------------------------------------
+[[workflows]]
+file = "deploy.yml"            # file in .github/workflows/
+label = "Deploy"
+events = ["*"]   # "*" = any event
+sequential = true   # jobs chained by needs: ETA adds up
+
+[[workflows.jobs]]
+name = "build"
+alias = "build"
+
+[[workflows.jobs]]
+name = "deploy"
+alias = "deploy"

@@ -1,0 +1,2 @@
+# The extension script runs under sh (Git Bash on Windows too): CRLF breaks it.
+* text=auto eol=lf

@@ -1,0 +1,32 @@
+# ci-pulse: project configuration (GitLab CI)
+# GitLab has one pipeline per project: a single [[workflows]] with file = ".gitlab-ci.yml".
+# Each GitLab job is a one-segment bar (the API does not expose the script's steps).
+repo = "group/subgroup/app"
+linger_minutes = 20
+interval_seconds = 30
+hide_steps = []
+runner_strip = []
+
+[profile]
+runs = 50
+
+[metrics]
+enabled = true
+
+[[workflows]]
+file = ".gitlab-ci.yml"
+label = "pipeline"
+events = ["*"]   # pull_request (MR), push, workflow_dispatch (web), schedule, ...
+sequential = true   # stages run in sequence: the ETA adds up the remaining jobs
+
+[[workflows.jobs]]
+name = "lint"
+alias = "lint"
+
+[[workflows.jobs]]
+name = "unit-tests"
+alias = "test"
+
+[[workflows.jobs]]
+name = "deploy-staging"
+alias = "deploy"

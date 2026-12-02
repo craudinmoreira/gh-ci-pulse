@@ -1,0 +1,17 @@
+#!/bin/sh
+# `gh ci-pulse` extension: finds Python 3.9+ and runs the program.
+# On Windows gh runs this file with Git for Windows' sh, where Python is usually
+# `python` or `py -3` (`python3` may be the Microsoft Store shortcut).
+# To force an interpreter: CI_PULSE_PYTHON=/path/to/python
+script="$(dirname "$0")/gh-ci-pulse.py"
+check='import sys; sys.exit(sys.version_info < (3, 9))'
+if [ -n "$CI_PULSE_PYTHON" ]; then
+  exec "$CI_PULSE_PYTHON" "$script" "$@"
+fi
+for py in python3 python "py -3"; do
+  if $py -c "$check" >/dev/null 2>&1; then
+    exec $py "$script" "$@"
+  fi
+done
+echo "gh ci-pulse: needs Python 3.9+ in PATH (python3, python or py)." >&2
+exit 1

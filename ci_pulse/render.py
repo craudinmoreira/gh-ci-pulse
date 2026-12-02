@@ -1,0 +1,225 @@
+"""Text (ANSI) drawing of the display model."""
+
+from __future__ import annotations
+
+import os
+import unicodedata
+from dataclasses import dataclass
+
+from .model import CANCELLED, DONE, FAILED, PENDING, RUNNING, SKIPPED, Group, JobView, RunView
+
+RESET = "\x1b[0m"
+
+
+@dataclass
+class Theme:
+    color: bool = True
+
+    def paint(self, text: str, code: str) -> str:
+        if not self.color or not code or not text:
+            return text
+        return f"\x1b[{code}m{text}{RESET}"
+
+
+# (character, colour A, colour B): A/B alternate between neighbouring segments to show the split.
+CELL = {
+    DONE: ("█", "32", "38;5;71"),
+    FAILED: ("█", "31", "38;5;167"),
+    PENDING: ("░", "38;5;240", "38;5;245"),
+    SKIPPED: ("·", "38;5;238", "38;5;242"),
+    CANCELLED: ("╳", "38;5;240", "38;5;245"),
+}
+RUN_FILL = ("█", "33", "38;5;178")
+RUN_REST = ("▒", "33", "38;5;178")
+
+ICON = {DONE: "✓", FAILED: "✗", RUNNING: "▶", PENDING: "…", SKIPPED: "–", CANCELLED: "⊘"}
+ICON_COLOR = {DONE: "32", FAILED: "31", RUNNING: "33", PENDING: "38;5;245",
+              SKIPPED: "38;5;242", CANCELLED: "38;5;242"}
+
+
+def fmt_dur(seconds: float | None) -> str:
+    if seconds is None:
+        return "?"
+    s = int(round(seconds))
+    if s < 60:
+        return f"{s}s"
+    m, s = divmod(s, 60)
+    if m < 60:
+        return f"{m}m{s:02d}s"
+    h, m = divmod(m, 60)
+    return f"{h}h{m:02d}m"
+
+
+def text_width(text: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def truncate(text: str, width: int) -> str:
+    if width <= 0:
+        return ""
+    if text_width(text) <= width:
+        return text
+    out, w = [], 0
+    for c in text:
+        cw = 2 if unicodedata.east_asian_width(c) in "WF" else 1
+        if w + cw > width - 1:
+            break
+        out.append(c)
+        w += cw
+    return "".join(out) + "…"
+
+
+def allocate(weights: list[float], width: int, must_show: list[bool] | None = None) -> list[int]:
+    """Splits `width` cells in proportion to the weights (largest remainder)."""
+    total = sum(weights)
+    if width <= 0 or total <= 0:
+        return [0] * len(weights)
+    exact = [w / total * width for w in weights]
+    cells = [int(x) for x in exact]
+    rest = width - sum(cells)
+    for i in sorted(range(len(weights)), key=lambda i: exact[i] - cells[i], reverse=True)[:rest]:
+        cells[i] += 1
+    for i, need in enumerate(must_show or []):
+        if need and cells[i] == 0:
+            donor = max(range(len(cells)), key=lambda j: cells[j])
+            if cells[donor] > 1:
+                cells[donor] -= 1
+                cells[i] = 1
+    return cells
+
+
+def job_bar(job: JobView, width: int, theme: Theme) -> str:
+    if not job.steps or width <= 0:
+        return theme.paint("░" * width, CELL[PENDING][1])
+    weights = [s.expected for s in job.steps]
+    must = [s.state in (RUNNING, FAILED) for s in job.steps]
+    cells = allocate(weights, width, must)
+    parts = []
+    for i, (step, n) in enumerate(zip(job.steps, cells)):
+        if n == 0:
+            continue
+        alt = 1 + (i % 2)
+        if step.state == RUNNING:
+            frac = min((step.elapsed or 0) / step.expected, 1.0) if step.expected else 1.0
+            filled = max(1, round(frac * n)) if n else 0
+            parts.append(theme.paint(RUN_FILL[0] * filled, RUN_FILL[alt]))
+            if n - filled:
+                parts.append(theme.paint(RUN_REST[0] * (n - filled), RUN_REST[alt]))
+        else:
+            char, *colors = CELL.get(step.state, CELL[PENDING])
+            parts.append(theme.paint(char * n, colors[alt - 1]))
+    return "".join(parts)
+
+
+def job_status(job: JobView) -> str:
+    if job.state == RUNNING and job.current:
+        cur = job.current
+        over = (cur.elapsed or 0) - cur.expected
+        timing = f"{fmt_dur(cur.elapsed)}/{fmt_dur(cur.expected)}"
+        if over > 0:
+            timing += f" +{fmt_dur(over)}"
+        return f"{cur.name} {timing} · ~{fmt_dur(job.eta)} left"
+    if job.state == RUNNING:
+        return f"~{fmt_dur(job.eta)} left"
+    if job.state == PENDING:
+        return f"queued · ~{fmt_dur(job.expected_total)}" if job.expected_total else "queued"
+    if job.state == FAILED:
+        failed = next((s.name for s in job.steps if s.state == FAILED), None)
+        return f"failed at {failed} · {fmt_dur(job.elapsed)}" if failed else f"failed · {fmt_dur(job.elapsed)}"
+    if job.state == SKIPPED:
+        return "skipped"
+    if job.state == CANCELLED:
+        return "cancelled"
+    return f"{fmt_dur(job.elapsed)} (med {fmt_dur(job.median_total or job.expected_total)})"
+
+
+def runner_cell(job: JobView) -> str:
+    if job.runner_name:
+        return f"@{job.runner_name}"
+    if job.runner_wait:
+        return f"⏳{job.runner_wait}"
+    return ""
+
+
+def runners_line(usage, cols: int, theme: Theme) -> str | None:
+    parts = [theme.paint(f"@{name}", "35") + f" {what}" for name, what in usage.busy]
+    if usage.hosted_busy:
+        parts.append(theme.paint(f"@{usage.hosted_name}", "35") + f" ×{usage.hosted_busy}")
+    parts += [theme.paint(f"⏳{labels}", "33") + f" ×{n}" for labels, n in sorted(usage.waiting.items())]
+    if not parts:
+        return None
+    return theme.paint("runners ", "1") + " · ".join(parts)
+
+
+def run_lines(run: RunView, cols: int, bar_scale: float, theme: Theme) -> list[str]:
+    icon = theme.paint(ICON.get(run.state, "?"), ICON_COLOR.get(run.state, ""))
+    if run.state in (RUNNING, PENDING) and run.waiting_runner and not run.eta:
+        right = f"{fmt_dur(run.elapsed)} · waiting for runner {run.waiting_runner}"
+    elif run.state == RUNNING:
+        right = f"{fmt_dur(run.elapsed)} · ETA ~{fmt_dur(run.eta)}"
+    elif run.state == PENDING:
+        right = f"queued · ETA ~{fmt_dur(run.eta)}"
+    else:
+        right = fmt_dur(run.elapsed)
+    tags = ""
+    if run.draft:
+        tags = " [draft]"
+    wf_plain = f"[{run.workflow}] " if run.workflow else ""
+    wf = theme.paint(wf_plain, "34") if wf_plain else ""
+    head_plain_room = cols - 4 - text_width(wf_plain) - text_width(run.label) - 1 - text_width(tags) - text_width(right) - 3
+    title = truncate(run.title, max(head_plain_room, 0))
+    pad = max(1, cols - 4 - text_width(wf_plain) - text_width(run.label) - 1 - text_width(title) - text_width(tags) - text_width(right) - 1)
+    lines = [f"  {icon} {wf}{theme.paint(run.label, '1')} {title}{theme.paint(tags, '38;5;245')}{' ' * pad}"
+             f"{theme.paint(right, '38;5;250')}"]
+
+    real_jobs = [j for j in run.bar_jobs if j.state != SKIPPED]
+    if run.bar_jobs and not real_jobs:
+        why = "draft: jobs skipped" if run.draft else "all jobs skipped"
+        lines.append("      " + theme.paint(why, "38;5;245"))
+    alias_w = max((text_width(j.alias) for j in real_jobs), default=0)
+    runner_w = min(max((text_width(runner_cell(j)) for j in real_jobs), default=0), 22)
+    fixed = 6 + alias_w + 2 + (runner_w + 2 if runner_w else 0)
+    bar_room = max(cols - fixed - 30, 10)
+    for job in real_jobs:
+        size = job.expected_total or 0
+        width = round(bar_room * (size / bar_scale)) if bar_scale else bar_room
+        width = max(min(width, bar_room), 4)
+        bar = job_bar(job, width, theme)
+        status = truncate(job_status(job), cols - fixed - width - 3)
+        mark = theme.paint(ICON.get(job.state, ""), ICON_COLOR.get(job.state, ""))
+        hist = "" if job.has_history else theme.paint(" (no history)", "38;5;242")
+        runner = ""
+        if runner_w:
+            cell = truncate(runner_cell(job), runner_w)
+            color = "33" if job.runner_wait else ("35" if job.state == RUNNING else "38;5;242")
+            runner = theme.paint(cell, color) + " " * (runner_w - text_width(cell)) + "  "
+        lines.append(
+            f"      {job.alias.ljust(alias_w)}  {runner}{bar} {mark} {theme.paint(status, '38;5;250')}{hist}"
+        )
+    others = [(n, s) for n, s in run.other_jobs if s != SKIPPED]
+    if others:
+        chips = " · ".join(f"{n} {theme.paint(ICON.get(s, '?'), ICON_COLOR.get(s, ''))}" for n, s in others)
+        lines.append("      " + chips)
+    return lines
+
+
+def render(groups: list[Group], cols: int, bar_scale: float, theme: Theme,
+           header: str, footer: str, runners: str | None = None) -> list[str]:
+    lines = [header] + ([runners] if runners else []) + [""]
+    if not groups:
+        lines.append(theme.paint("  no active or recent pipelines.", "38;5;245"))
+    for group in groups:
+        running = sum(1 for r in group.runs if r.state in (RUNNING, PENDING))
+        count = f"({len(group.runs)}" + (f", {running} running)" if running else ")")
+        lines.append(theme.paint("● ", "36") + theme.paint(group.author, "1;36") + " "
+                     + theme.paint(count, "38;5;245"))
+        for run in group.runs:
+            lines.extend(run_lines(run, cols, bar_scale, theme))
+        lines.append("")
+    lines.append(footer)
+    return lines
+
+
+def default_theme() -> Theme:
+    from .tui import enable_ansi
+    return Theme(color="NO_COLOR" not in os.environ and enable_ansi())
