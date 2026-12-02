@@ -1,0 +1,44 @@
+name: Release
+
+# Runs after the Tests workflow passes on main, so nothing is tagged on a red build.
+#
+# release-please reads the Conventional Commits merged since the last release and
+# keeps a "release x.y.z" pull request open, with the version bump (pyproject.toml,
+# ci_pulse/__init__.py) and the CHANGELOG.md entry. Merging that pull request tags
+# vX.Y.Z and publishes the GitHub Release with the same notes.
+#
+# The gh extension needs no build step: `gh extension upgrade ci-pulse` pulls main,
+# and `gh extension install craudinmoreira/gh-ci-pulse --pin vX.Y.Z` pins a release.
+
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # tags, releases, the release branch
+      pull-requests: write   # the release pull request
+      issues: write          # its "autorelease" labels
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      - name: Summary
+        if: steps.release.outputs.release_created == 'true'
+        run: echo "Released ${{ steps.release.outputs.tag_name }}" >> "$GITHUB_STEP_SUMMARY"
