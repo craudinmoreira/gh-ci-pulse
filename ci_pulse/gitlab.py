@@ -135,6 +135,33 @@ def normalize_job(j: dict) -> dict:
     }
 
 
+# detailed_merge_status values while GitLab is still computing mergeability.
+CHECKING = {"unchecked", "checking", "preparing", "cannot_be_merged_recheck", "approvals_syncing"}
+
+
+def normalize_gate(mr: dict) -> dict:
+    """MR -> provider-neutral merge status (see model.Gate). No extra request: the MR
+    list already carries it. Approvers and the open-thread count are not in the list."""
+    status = mr.get("detailed_merge_status") or mr.get("merge_status") or ""
+    if mr.get("has_conflicts") or status in ("conflict", "cannot_be_merged"):
+        conflict = True
+    elif status in CHECKING:
+        conflict = None
+    else:
+        conflict = False
+    return {
+        "base": mr.get("target_branch") or "",
+        "conflict": conflict,
+        "behind": status == "need_rebase",
+        "mergeable": status in ("mergeable", "can_be_merged"),
+        "review": {"requested_changes": "changes", "not_approved": "required"}.get(status),
+        "changes_by": [],
+        "approved_by": [],
+        # None = some unresolved discussion, count unknown
+        "threads": None if mr.get("blocking_discussions_resolved") is False else 0,
+    }
+
+
 def normalize_mr(mr: dict) -> dict:
     return {
         "number": mr["iid"],
@@ -143,6 +170,7 @@ def normalize_mr(mr: dict) -> dict:
         "head": {"ref": mr.get("source_branch")},
         "draft": bool(mr.get("draft") or mr.get("work_in_progress")),
         "html_url": mr.get("web_url"),
+        "gate": normalize_gate(mr),
     }
 
 

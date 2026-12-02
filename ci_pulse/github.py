@@ -2,7 +2,48 @@
 
 from __future__ import annotations
 
+import json
+
 from .api import CachedCli, CliError, GhError, git_root, now_utc, parse_ts, run  # noqa: F401
+
+# Merge status of every open PR in one GraphQL call (~2 points). The REST list
+# (`/pulls`) has neither `mergeable` nor the review state.
+GATES_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number baseRefName mergeable mergeStateStatus reviewDecision
+        latestOpinionatedReviews(first: 20) { nodes { state author { login } } }
+        reviewThreads(first: 100) { nodes { isResolved } }
+      }
+    }
+  }
+}
+"""
+
+REVIEW = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes", "REVIEW_REQUIRED": "required"}
+
+
+def normalize_gate(node: dict) -> dict:
+    """GraphQL PR node -> provider-neutral merge status (see model.Gate)."""
+    reviews = (node.get("latestOpinionatedReviews") or {}).get("nodes") or []
+
+    def by(state):
+        return [(r.get("author") or {}).get("login") or "?" for r in reviews if r.get("state") == state]
+
+    threads = (node.get("reviewThreads") or {}).get("nodes") or []
+    mergeable = node.get("mergeable")
+    return {
+        "base": node.get("baseRefName") or "",
+        "conflict": {"CONFLICTING": True, "MERGEABLE": False}.get(mergeable),
+        "behind": node.get("mergeStateStatus") == "BEHIND",
+        "mergeable": node.get("mergeStateStatus") in ("CLEAN", "HAS_HOOKS", "UNSTABLE"),
+        "review": REVIEW.get(node.get("reviewDecision") or ""),
+        "changes_by": by("CHANGES_REQUESTED"),
+        "approved_by": by("APPROVED"),
+        "threads": sum(1 for t in threads if not t.get("isResolved")),
+    }
 
 
 class Gh(CachedCli):
@@ -48,6 +89,18 @@ class Gh(CachedCli):
 
     def open_pulls(self, repo: str):
         return self.api(f"/repos/{repo}/pulls", {"state": "open", "per_page": 100}) or []
+
+    def pull_gates(self, repo: str) -> dict[int, dict]:
+        """{PR number: merge status} for the open PRs (GraphQL: no ETag, no 304)."""
+        owner, _, name = repo.partition("/")
+        args = ["gh", "api", "graphql", "-f", f"query={GATES_QUERY}",
+                "-F", f"owner={owner}", "-F", f"name={name}"]
+        if self.hostname:
+            args += ["--hostname", self.hostname]
+        data = json.loads(run(args) or "{}")
+        nodes = ((((data.get("data") or {}).get("repository") or {})
+                  .get("pullRequests") or {}).get("nodes") or [])
+        return {n["number"]: normalize_gate(n) for n in nodes if n}
 
     def workflows(self, repo: str):
         return (self.api(f"/repos/{repo}/actions/workflows", {"per_page": 100}) or {}).get(

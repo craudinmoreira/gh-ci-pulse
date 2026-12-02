@@ -86,8 +86,10 @@ class NormalizeTest(unittest.TestCase):
     def test_merge_request(self):
         mr = gitlab.normalize_mr({"iid": 7, "title": "Add X", "author": {"username": "alice"},
                                   "source_branch": "feat/x", "draft": True, "web_url": "u"})
+        gate = mr.pop("gate")
         self.assertEqual(mr, {"number": 7, "title": "Add X", "user": {"login": "alice"},
                               "head": {"ref": "feat/x"}, "draft": True, "html_url": "u"})
+        self.assertFalse(gate["conflict"])
 
     def test_mr_iid(self):
         self.assertEqual(gitlab.mr_iid("refs/merge-requests/42/head"), 42)

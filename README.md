@@ -66,12 +66,14 @@ gh ci-pulse calibrate                          # reads the latest green runs and
 gh ci-pulse                                    # live panel (only my PRs)
 gh ci-pulse --all                              # everyone's PRs
 gh ci-pulse --once --all                       # a single frame, no colour when not a TTY
+gh ci-pulse --all --blocked                    # only PRs that cannot be merged as they stand
 gh ci-pulse profile                            # show the calibrated profile
 gh ci-pulse metrics                            # history: runners, jobs, failures
 ```
 
-Keys in the panel: `m` toggles mine/all, `r` refreshes now, `c` reloads the profile
-from disk (after a `calibrate` in another terminal), `q` quits.
+Keys in the panel: `m` toggles mine/all, `b` toggles blocked PRs only, `r` refreshes
+now, `c` reloads the profile from disk (after a `calibrate` in another terminal), `q`
+quits.
 
 `-R owner/repo` runs outside the project directory (the repo URL works too).
 
@@ -141,6 +143,41 @@ instead of the ETA.
 
 This comes from each job's data, with no extra permissions. The list of idle or
 offline runners would need admin rights on the repository and is not queried.
+
+## Merge status
+
+Under each PR/MR run, a `merge` line says what still stands between it and the merge,
+besides the checks, and the run's header shows the most pressing item:
+
+```
+  ▶ #42 feat: add export to CSV                    ✎ changes · 5m12s · ETA ~6m30s
+      lint    ███████████████▓▓▒▒▒░░░░ ▶ Run linter 0m40s/1m10s · ~3m02s left
+      merge   ✎ changes requested by @bob · ✓ approved by @carol · 3 open threads
+  ✓ #37 fix: handle empty config                               ⚠ conflict · 11m21s
+      merge   ⚠ conflicts with main
+  ✓ #35 chore: bump deps                                          ✓ ready · 8m02s
+```
+
+| Header | Meaning |
+|---|---|
+| `⚠ conflict` (red) | conflicts with the base branch |
+| `✎ changes` (yellow) | a reviewer requested changes |
+| `↓ behind` | the branch must be updated with the base before merging |
+| `✓ ready` (green) | checks finished green and the provider says it can be merged |
+
+- Conflicts and requested changes show even while the pipeline runs (they block the
+  merge either way); `✓ ready` and "review required" only once the checks finish.
+- The `merge` line only shows when there is something to act on; a PR with several
+  workflows gets it once, under its first run. Runs without a PR have none.
+- GitHub: one GraphQL call per minute (~2 points of GraphQL's own 5,000/hour budget),
+  repeated right away when a run finishes. GitLab: read from the MR list already
+  polled, no extra call; it has no approver names nor the number of open threads.
+- While the provider is still computing mergeability, nothing is shown until the
+  next refresh.
+- `merge_status = false` in `.ci-pulse.toml` turns it off (and the call with it).
+- `b` in the panel (or `--blocked`) shows only blocked PRs: failed checks, or a
+  `merge` line to act on (conflict, behind, changes requested, open threads, or a
+  review still required after the checks). Runs without a PR are hidden.
 
 ## Historical profile
 
@@ -225,6 +262,7 @@ older format, with top-level `workflow` + `[[jobs]]`, is still accepted.
 | `default_step_seconds` | `10` | weight of a step with no history |
 | `hide_steps` | `["^Complete job$"]` | regexes of steps left out of the bar (and the ETA) |
 | `runner_strip` | `[]` | regexes stripped from runner names on screen (e.g. `"^my-project-"`) |
+| `merge_status` | `true` | PR conflicts and reviews under each run (see [Merge status](#merge-status)) |
 | `profile.runs` | `50` | green runs used for calibration |
 | `profile.path` | user cache | where to write/read the profile (only with a single workflow) |
 | `metrics.enabled` | `true` | the panel records finished runs in the history |
@@ -265,7 +303,8 @@ or organization, no pipeline is triggered and no CI minutes are used; it only ma
 second from the latest snapshot, without calling the API.
 
 Per cycle: 1 call per workflow to list runs + 1 per **running** run (jobs of a
-finished run are fetched once) + the list of open PRs/MRs every 60 s. Recording the
+finished run are fetched once) + the list of open PRs/MRs every 60 s (on GitHub,
+plus one GraphQL call for their merge status, which has no ETag). Recording the
 history costs no extra calls, except for re-runs (1 call for the earlier attempts).
 
 **Conditional requests (ETag):** every response keeps its `ETag`; the next identical

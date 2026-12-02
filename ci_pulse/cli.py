@@ -74,6 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
     scope = w.add_mutually_exclusive_group()
     scope.add_argument("--mine", action="store_true", help="only my PRs (default)")
     scope.add_argument("--all", action="store_true", help="everyone's PRs")
+    w.add_argument("--blocked", action="store_true",
+                   help="only PRs that cannot be merged (failed checks, conflicts, reviews)")
     w.add_argument("--interval", type=int, help="seconds between API polls")
     w.add_argument("--once", action="store_true", help="print one frame and exit")
     w.add_argument("--no-color", action="store_true")
@@ -178,18 +180,34 @@ def fetch(gh, cfgs: list, snap: Snapshot) -> Snapshot:
     """Snapshot.runs = ((workflow index, run), ...)."""
     now = now_utc()
     repo = cfgs[0].repo
-    pulls, pulls_at = snap.pulls, snap.pulls_at
+    pulls, pulls_at, error = snap.pulls, snap.pulls_at, None
+    gates = cfgs[0].merge_status and hasattr(gh, "pull_gates")
     with ThreadPoolExecutor(max_workers=8) as pool:
         me_f = pool.submit(gh.login) if not snap.me else None
         runs_fs = [pool.submit(gh.workflow_runs, c.repo, c.workflow, per_page=50) for c in cfgs]
-        pulls_f = None
-        if not pulls_at or time.monotonic() - pulls_at > 60:  # PRs mudam pouco: 1x/min
+        pulls_f = gates_f = None
+        if not pulls_at or time.monotonic() - pulls_at > 60:  # PRs change little: 1x/min
             pulls_f = pool.submit(gh.open_pulls, repo)
+            gates_f = pool.submit(gh.pull_gates, repo) if gates else None
         me = me_f.result() if me_f else snap.me
-        if pulls_f:
-            pulls, pulls_at = tuple(pulls_f.result()), time.monotonic()
         selected = [(i, run) for i, (c, f) in enumerate(zip(cfgs, runs_fs))
                     for run in select_runs(f.result(), c, now)]
+        # A run that just finished: its PR's merge status ("ready"?) is worth reading now.
+        done_before = {r["id"] for _, r in snap.runs if r.get("status") == "completed"}
+        if not pulls_f and snap.runs and any(r.get("status") == "completed" and r["id"] not in done_before
+                                             for _, r in selected):
+            pulls_f = pool.submit(gh.open_pulls, repo)
+            gates_f = pool.submit(gh.pull_gates, repo) if gates else None
+        if pulls_f:
+            pulls, pulls_at = tuple(pulls_f.result()), time.monotonic()
+            if gates_f:
+                try:
+                    by_number = gates_f.result()
+                    pulls = tuple({**p, "gate": by_number.get(p["number"])} for p in pulls)
+                except Exception as exc:  # noqa: BLE001 - the panel works without it
+                    error = f"merge status: {exc}"[:120]
+                    old = {p["number"]: p.get("gate") for p in snap.pulls}
+                    pulls = tuple({**p, "gate": old.get(p["number"])} for p in pulls)
 
         # Jobs are reused from the previous cycle only when the picture is final: run
         # completed AND every job completed. Without the second condition, a run that
@@ -198,7 +216,7 @@ def fetch(gh, cfgs: list, snap: Snapshot) -> Snapshot:
         need = [r for _, r in selected if not _final(r, jobs.get(r["id"]))]
         for run, run_jobs in zip(need, pool.map(lambda r: gh.run_jobs(repo, r["id"]), need)):
             jobs[run["id"]] = run_jobs
-    return Snapshot(tuple(selected), jobs, pulls, pulls_at, now, None, me, snap.recorded)
+    return Snapshot(tuple(selected), jobs, pulls, pulls_at, now, error, me, snap.recorded)
 
 
 def _final(run: dict, run_jobs: list[dict] | None) -> bool:
@@ -257,7 +275,7 @@ class Poller(threading.Thread):
 
 
 def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols: int,
-          theme: Theme, status: str | None, gh=None) -> list[str]:
+          theme: Theme, status: str | None, gh=None, blocked: bool = False) -> list[str]:
     now = now_utc()
     me = snap.me
     multi = len(cfgs) > 1
@@ -270,14 +288,14 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
         if multi:
             view.workflow = cfgs[i].label or cfgs[i].workflow
         views.append((i, view))
-    groups = group_runs([v for _, v in views], me, mine)
+    groups = group_runs([v for _, v in views], me, mine, blocked)
     scale = max(
         [p.max_total(c.bar_job_names()) for c, p in zip(cfgs, profiles)]
         + [j.expected_total for _, v in views for j in v.bar_jobs],
         default=0,
     )
 
-    scope = "mine" if mine else "all"
+    scope = ("mine" if mine else "all") + (" · blocked" if blocked else "")
     names = ", ".join(c.label or c.workflow for c in cfgs)
     header = (theme.paint(" ci-pulse ", "1;7") + " "
               + theme.paint(f"{cfgs[0].repo} · {names}", "1") + "  "
@@ -298,7 +316,7 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
         bits.append(theme.paint(f"error: {snap.error}", "31"))
     footer = theme.paint(" · ".join(bits), "38;5;245")
     if status is not None:
-        footer += "\n" + theme.paint("[m] mine/all  [r] refresh  [c] reload profile  [q] quit", "38;5;242")
+        footer += "\n" + theme.paint("[m] mine/all  [b] blocked  [r] refresh  [c] reload profile  [q] quit", "38;5;242")
     if not snap.fetched_at and not snap.error:
         return [header, "", theme.paint("  loading…", "38;5;245"), "", footer]
 
@@ -328,6 +346,7 @@ def cmd_watch(args) -> int:
     profiles = _profiles(cfgs, root)
     gh = ctx.client()
     mine = not args.all
+    blocked = args.blocked
     interval = args.interval or cfgs[0].interval_seconds
     theme = Theme(color=False) if args.no_color else default_theme()
 
@@ -337,7 +356,7 @@ def cmd_watch(args) -> int:
         cols = shutil.get_terminal_size((120, 40)).columns
         if not sys.stdout.isatty():
             theme = Theme(color=False)
-        print("\n".join(frame(cfgs, profiles, snap, mine, cols, theme, None)))
+        print("\n".join(frame(cfgs, profiles, snap, mine, cols, theme, None, blocked=blocked)))
         return 0
 
     poller = Poller(gh, cfgs, interval, store)
@@ -349,12 +368,15 @@ def cmd_watch(args) -> int:
             else:
                 status = f"next in {max(0, int(poller.next_at - time.monotonic()))}s"
             cols, rows = term.size()
-            term.draw(frame(cfgs, profiles, poller.snapshot, mine, cols, theme, status, gh), rows)
+            term.draw(frame(cfgs, profiles, poller.snapshot, mine, cols, theme, status, gh,
+                            blocked), rows)
             key = term.read_key(timeout=1.0)
             if key in ("q", "Q", "\x03"):
                 return 0
             if key in ("m", "M"):
                 mine = not mine
+            elif key in ("b", "B"):
+                blocked = not blocked
             elif key in ("r", "R"):
                 poller.refresh()
             elif key in ("c", "C"):

@@ -5,6 +5,7 @@ interval_seconds = 30          # seconds between API polls
 default_step_seconds = 10      # weight of a step with no history
 hide_steps = ["^Complete job$"]   # regexes of steps left out of the bar
 runner_strip = ["^acme-"]      # regexes stripped from runner names
+merge_status = true   # PR conflicts and reviews under each run
 
 [profile]
 runs = 50                      # green runs used by `calibrate`

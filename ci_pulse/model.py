@@ -87,6 +87,41 @@ class JobView:
 
 
 @dataclass
+class Gate:
+    """What stands between the PR and the merge, besides the checks."""
+
+    base: str = ""
+    conflict: bool | None = False   # None: the provider is still computing it
+    behind: bool = False            # must be updated with the base branch first
+    mergeable: bool = False         # the provider says it can be merged now
+    review: str | None = None       # "approved" | "changes" | "required" | None
+    changes_by: tuple = ()
+    approved_by: tuple = ()
+    threads: int | None = 0         # unresolved threads; None = some, count unknown
+
+    def blocking(self, checks_done: bool) -> bool:
+        """Worth a detail line: something the author has to act on."""
+        return bool(self.conflict or self.behind or self.review == "changes"
+                    or self.threads is None or self.threads
+                    or (checks_done and self.review == "required"))
+
+
+def build_gate(raw: dict | None) -> Gate | None:
+    if not raw:
+        return None
+    return Gate(
+        base=raw.get("base") or "",
+        conflict=raw.get("conflict"),
+        behind=bool(raw.get("behind")),
+        mergeable=bool(raw.get("mergeable")),
+        review=raw.get("review"),
+        changes_by=tuple(raw.get("changes_by") or ()),
+        approved_by=tuple(raw.get("approved_by") or ()),
+        threads=raw.get("threads", 0),
+    )
+
+
+@dataclass
 class RunView:
     run_id: int
     url: str
@@ -102,6 +137,8 @@ class RunView:
     other_jobs: list[tuple[str, str]] = field(default_factory=list)
     waiting_runner: str | None = None   # some job of the run is queued for lack of a runner
     workflow: str | None = None         # workflow label (only when there is more than one)
+    gate: Gate | None = None            # PR merge status (PRs only)
+    gate_detail: bool = True            # draw the "merge" line (once per PR)
 
 
 @dataclass
@@ -241,6 +278,7 @@ def build_run(run: dict, jobs: list[dict], pull: dict | None, cfg, profile: Prof
         eta=eta,
         bar_jobs=bar_jobs,
         other_jobs=other,
+        gate=build_gate((pull or {}).get("gate")) if pull and cfg.merge_status else None,
     )
 
 
@@ -276,9 +314,19 @@ def match_pull(run: dict, pulls_by_number: dict, pulls_by_branch: dict) -> dict 
     return None
 
 
-def group_runs(views: list[RunView], me: str | None, mine_only: bool) -> list[Group]:
+def blocked(view: RunView) -> bool:
+    """A PR that cannot be merged as it stands: failed checks or a merge blocker."""
+    if view.gate is None:
+        return False
+    return view.state == FAILED or view.gate.blocking(view.state == DONE)
+
+
+def group_runs(views: list[RunView], me: str | None, mine_only: bool,
+               blocked_only: bool = False) -> list[Group]:
     if mine_only and me:
         views = [v for v in views if v.author == me]
+    if blocked_only:
+        views = [v for v in views if blocked(v)]
     groups: dict[str, list[RunView]] = {}
     for v in views:
         groups.setdefault(v.author, []).append(v)
@@ -292,6 +340,13 @@ def group_runs(views: list[RunView], me: str | None, mine_only: bool) -> list[Gr
     for author, runs in sorted(groups.items(), key=group_key):
         runs.sort(key=lambda r: (order.get(r.state, 9), -(r.elapsed or 0) if r.state == RUNNING else 0))
         out.append(Group(author, runs))
+    # A PR with several workflows: the merge detail line only under its first run.
+    seen = set()
+    for group in out:
+        for run in group.runs:
+            if run.gate:
+                run.gate_detail = run.label not in seen
+                seen.add(run.label)
     return out
 
 
