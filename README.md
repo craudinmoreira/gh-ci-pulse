@@ -80,7 +80,9 @@ gh ci-pulse metrics                            # history: runners, jobs, failure
 
 Keys in the panel: `m` toggles mine/all, `b` toggles blocked PRs only, `r` refreshes
 now, `c` reloads the profile from disk (after a `calibrate` in another terminal), `q`
-quits.
+quits. When the runs do not fit, the list scrolls between the fixed header and footer:
+`↑`/`↓` (or `k`/`j`, or the mouse wheel), `PgUp`/`PgDn` (or space), `Home`/`End` (or
+`g`/`G`).
 
 `-R owner/repo` runs outside the project directory (the repo URL works too).
 
