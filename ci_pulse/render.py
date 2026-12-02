@@ -151,6 +151,63 @@ def runners_line(usage, cols: int, theme: Theme) -> str | None:
     return theme.paint("runners ", "1") + " · ".join(parts)
 
 
+def gate_chip(run: RunView) -> tuple[str, str] | None:
+    """(text, colour) of the most pressing merge blocker, for the run's header line."""
+    gate = run.gate
+    if gate is None:
+        return None
+    if gate.conflict:
+        return "⚠ conflict", "31"
+    if gate.review == "changes":
+        return "✎ changes", "33"
+    if gate.behind:
+        return "↓ behind", "38;5;250"
+    if run.state == DONE and gate.mergeable and not run.draft:
+        return "✓ ready", "32"
+    return None
+
+
+def _who(logins) -> str:
+    return " by " + ", ".join(f"@{l}" for l in logins) if logins else ""
+
+
+def gate_parts(run: RunView) -> list[tuple[str, str]]:
+    """(text, colour) pieces of the "merge" line; empty when there is nothing to act on."""
+    gate = run.gate
+    if gate is None or not run.gate_detail or not gate.blocking(run.state == DONE):
+        return []
+    base = gate.base or "base"
+    parts = []
+    if gate.conflict:
+        parts.append((f"⚠ conflicts with {base}", "31"))
+    if gate.behind:
+        parts.append((f"↓ behind {base}", "38;5;250"))
+    if gate.review == "changes":
+        parts.append(("✎ changes requested" + _who(gate.changes_by), "33"))
+    elif gate.review == "required":
+        parts.append(("◌ review required", "38;5;245"))
+    if gate.approved_by:
+        parts.append(("✓ approved" + _who(gate.approved_by), "32"))
+    elif gate.review == "approved":
+        parts.append(("✓ approved", "32"))
+    if gate.threads is None:
+        parts.append(("open threads", "38;5;250"))
+    elif gate.threads:
+        parts.append((f"{gate.threads} open thread" + ("s" if gate.threads > 1 else ""), "38;5;250"))
+    return parts
+
+
+def gate_line(run: RunView, label_w: int, cols: int, theme: Theme) -> str | None:
+    parts = gate_parts(run)
+    if not parts:
+        return None
+    room = cols - 6 - max(label_w, 5) - 2
+    while len(parts) > 1 and text_width(" · ".join(t for t, _ in parts)) > room:
+        parts.pop()  # least important last
+    text = " · ".join(theme.paint(truncate(t, room), c) for t, c in parts)
+    return f"      {theme.paint('merge'.ljust(label_w), '38;5;245')}  {text}"
+
+
 def run_lines(run: RunView, cols: int, bar_scale: float, theme: Theme) -> list[str]:
     icon = theme.paint(ICON.get(run.state, "?"), ICON_COLOR.get(run.state, ""))
     if run.state in (RUNNING, PENDING) and run.waiting_runner and not run.eta:
@@ -166,11 +223,15 @@ def run_lines(run: RunView, cols: int, bar_scale: float, theme: Theme) -> list[s
         tags = " [draft]"
     wf_plain = f"[{run.workflow}] " if run.workflow else ""
     wf = theme.paint(wf_plain, "34") if wf_plain else ""
-    head_plain_room = cols - 4 - text_width(wf_plain) - text_width(run.label) - 1 - text_width(tags) - text_width(right) - 3
+    chip = gate_chip(run)
+    chip_plain = f"{chip[0]} · " if chip else ""
+    right_w = text_width(chip_plain) + text_width(right)
+    head_plain_room = cols - 4 - text_width(wf_plain) - text_width(run.label) - 1 - text_width(tags) - right_w - 3
     title = truncate(run.title, max(head_plain_room, 0))
-    pad = max(1, cols - 4 - text_width(wf_plain) - text_width(run.label) - 1 - text_width(title) - text_width(tags) - text_width(right) - 1)
+    pad = max(1, cols - 4 - text_width(wf_plain) - text_width(run.label) - 1 - text_width(title) - text_width(tags) - right_w - 1)
+    chip_text = theme.paint(chip[0], chip[1]) + theme.paint(" · ", "38;5;250") if chip else ""
     lines = [f"  {icon} {wf}{theme.paint(run.label, '1')} {title}{theme.paint(tags, '38;5;245')}{' ' * pad}"
-             f"{theme.paint(right, '38;5;250')}"]
+             f"{chip_text}{theme.paint(right, '38;5;250')}"]
 
     real_jobs = [j for j in run.bar_jobs if j.state != SKIPPED]
     if run.bar_jobs and not real_jobs:
@@ -200,6 +261,9 @@ def run_lines(run: RunView, cols: int, bar_scale: float, theme: Theme) -> list[s
     if others:
         chips = " · ".join(f"{n} {theme.paint(ICON.get(s, '?'), ICON_COLOR.get(s, ''))}" for n, s in others)
         lines.append("      " + chips)
+    merge = gate_line(run, alias_w, cols, theme)
+    if merge:
+        lines.append(merge)
     return lines
 
 

@@ -38,6 +38,7 @@ class Config:
     default_step_seconds: int = 10
     hide_steps: list[str] = field(default_factory=lambda: [r"^Complete job$"])
     runner_strip: list[str] = field(default_factory=list)
+    merge_status: bool = True         # PR merge status (conflicts, reviews) under each run
     profile_runs: int = 50
     profile_path: str | None = None
     source: str | None = None
@@ -122,7 +123,7 @@ def load(repo: str, repo_root: str | None, explicit: str | None,
 
 
 SHARED_KEYS = ("events", "linger_minutes", "interval_seconds", "default_step_seconds",
-               "hide_steps", "runner_strip")
+               "hide_steps", "runner_strip", "merge_status")
 
 
 def from_dict_all(raw: dict, repo: str, source: str | None = None) -> list[Config]:
@@ -183,6 +184,7 @@ def render_toml(configs: list[Config]) -> str:
         f"default_step_seconds = {first.default_step_seconds}      # weight of a step with no history",
         f"hide_steps = [{', '.join(q(p) for p in first.hide_steps)}]   # regexes of steps left out of the bar",
         f"runner_strip = [{', '.join(q(p) for p in first.runner_strip)}]   # regexes stripped from runner names",
+        f"merge_status = {'true' if first.merge_status else 'false'}   # PR conflicts and reviews under each run",
         "",
         "[profile]",
         f"runs = {first.profile_runs}                      # green runs used by `calibrate`",

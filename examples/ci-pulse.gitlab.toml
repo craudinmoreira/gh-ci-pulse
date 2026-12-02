@@ -6,6 +6,7 @@ linger_minutes = 20
 interval_seconds = 30
 hide_steps = []
 runner_strip = []
+merge_status = true   # PR conflicts and reviews under each run
 
 [profile]
 runs = 50
