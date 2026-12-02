@@ -35,7 +35,13 @@ already logged in: [`gh`](https://cli.github.com/) for GitHub or
 ```sh
 gh extension install craudinmoreira/gh-ci-pulse
 gh ci-pulse --version
+gh extension upgrade ci-pulse      # later: latest main
 ```
+
+To stay on a release instead of `main`, pin it:
+`gh extension install craudinmoreira/gh-ci-pulse --pin v0.3.0`. Releases and their notes
+are on the [Releases](https://github.com/craudinmoreira/gh-ci-pulse/releases) page and in
+[CHANGELOG.md](CHANGELOG.md).
 
 **As a standalone `ci-pulse` command** (GitHub or GitLab, no `gh` needed):
 
@@ -332,6 +338,19 @@ reader for Python < 3.11), `profile.py` (calibration, pure), `metrics.py` (SQLit
 history, sync and report), `model.py` (display state, pure, takes `now`),
 `render.py` (ANSI), `tui.py` (alternate screen and keyboard, POSIX and Windows),
 `cli.py` (commands).
+
+### Releases
+
+Commit messages (or squash-merge titles) follow
+[Conventional Commits](https://www.conventionalcommits.org/): `feat:` bumps the minor
+version, `fix:` the patch, and `feat!:` / `BREAKING CHANGE:` the minor too while below
+1.0. `docs:` goes into the notes; `ci:`, `test:`, `chore:` and `refactor:` do not.
+
+After the tests pass on `main`, [release-please](https://github.com/googleapis/release-please)
+keeps a "release x.y.z" pull request open with the version bump and the
+`CHANGELOG.md` entry. Merge it when you want to release: that tags `vX.Y.Z` and
+publishes the GitHub Release with the notes. The version lives in `pyproject.toml`
+and `ci_pulse/__init__.py`; do not edit it by hand.
 
 ## License
 
