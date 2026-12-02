@@ -74,6 +74,7 @@ gh ci-pulse                                    # live panel (only my PRs)
 gh ci-pulse --all                              # everyone's PRs
 gh ci-pulse --once --all                       # a single frame, no colour when not a TTY
 gh ci-pulse --all --blocked                    # only PRs that cannot be merged as they stand
+gh ci-pulse --all --columns 2                  # runs side by side (default: auto, by width)
 gh ci-pulse profile                            # show the calibrated profile
 gh ci-pulse metrics                            # history: runners, jobs, failures
 ```
@@ -83,6 +84,10 @@ now, `c` reloads the profile from disk (after a `calibrate` in another terminal)
 quits. When the runs do not fit, the list scrolls between the fixed header and footer:
 `↑`/`↓` (or `k`/`j`, or the mouse wheel), `PgUp`/`PgDn` (or space), `Home`/`End` (or
 `g`/`G`).
+
+On a wide terminal the runs go **side by side**: one column per ~100 cells (up to 4),
+each run whole in a column, a group's header repeated as `(cont.)` where it carries
+over. `l` cycles auto → 1 → 2 → 3 columns; `--columns N|auto` sets the start.
 
 `-R owner/repo` runs outside the project directory (the repo URL works too).
 

@@ -22,7 +22,7 @@ from .api import CliError, git_root, now_utc, parse_ts
 from .gitlab import PIPELINE_FILE
 from .model import build_run, group_runs, match_pull, merge_usage, runner_usage, select_runs
 from .profile import MIN_SAMPLES, Profile, calibrate
-from .render import Theme, default_theme, fmt_dur, render, runners_line
+from .render import Theme, auto_columns, default_theme, fmt_dur, render, runners_line
 from .tui import Terminal
 
 
@@ -80,6 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--interval", type=int, help="seconds between API polls")
     w.add_argument("--once", action="store_true", help="print one frame and exit")
     w.add_argument("--no-color", action="store_true")
+    w.add_argument("--columns", type=_columns_arg, default=0, metavar="N|auto",
+                   help="runs side by side in N columns (default: auto, by terminal width; "
+                        "key l cycles it)")
     w.set_defaults(func=cmd_watch)
 
     c = sub.add_parser("calibrate", parents=[common], help="recompute the historical profile")
@@ -277,8 +280,25 @@ class Poller(threading.Thread):
             self.wake.clear()
 
 
+def _columns_arg(value: str) -> int:
+    """`auto` -> 0; otherwise 1..MAX_COLUMNS."""
+    from .render import MAX_COLUMNS
+    if value == "auto":
+        return 0
+    if not value.isdigit() or not 1 <= int(value) <= MAX_COLUMNS:
+        raise argparse.ArgumentTypeError(f"auto or 1 to {MAX_COLUMNS}")
+    return int(value)
+
+
+def next_columns(columns: int) -> int:
+    """Key `l`: auto -> 1 -> 2 -> 3 -> auto."""
+    return (columns + 1) % 4
+
+
 def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols: int,
-          theme: Theme, status: str | None, gh=None, blocked: bool = False) -> list[str]:
+          theme: Theme, status: str | None, gh=None, blocked: bool = False,
+          columns: int = 1) -> list[str]:
+    """`columns`: 0 = auto (by width), otherwise how many columns of runs."""
     now = now_utc()
     me = snap.me
     multi = len(cfgs) > 1
@@ -305,6 +325,10 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
               + theme.paint(f"filter: {scope}", "36"))
 
     bits = []
+    n_columns = columns or auto_columns(cols)
+    if status is not None:
+        bits.append(f"{n_columns} column" + ("s" if n_columns > 1 else "")
+                    + (" (auto)" if not columns else ""))
     if snap.fetched_at:
         bits.append(f"updated {snap.fetched_at.astimezone().strftime('%H:%M:%S')}")
     if status:
@@ -320,7 +344,7 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
     footer = theme.paint(" · ".join(bits), "38;5;245")
     if status is not None:
         footer += "\n" + theme.paint("[m] mine/all  [b] blocked  [r] refresh  [c] reload profile  "
-                                     "[↑↓ PgUp PgDn] scroll  [q] quit", "38;5;242")
+                                     "[l] columns  [↑↓ PgUp PgDn] scroll  [q] quit", "38;5;242")
     if not snap.fetched_at and not snap.error:
         return [header, "", theme.paint("  loading…", "38;5;245"), "", footer]
 
@@ -329,7 +353,8 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
     for i, cfg in enumerate(cfgs):
         part = runner_usage([r for j, r in snap.runs if j == i], snap.jobs, labels, cfg)
         usage = part if usage is None else merge_usage(usage, part)
-    return render(groups, cols, scale, theme, header, footer, runners_line(usage, cols, theme))
+    return render(groups, cols, scale, theme, header, footer, runners_line(usage, cols, theme),
+                  n_columns)
 
 
 def _profile_status(cfgs, profiles, now) -> str:
@@ -370,12 +395,13 @@ def cmd_watch(args) -> int:
         cols = shutil.get_terminal_size((120, 40)).columns
         if not sys.stdout.isatty():
             theme = Theme(color=False)
-        print("\n".join(frame(cfgs, profiles, snap, mine, cols, theme, None, blocked=blocked)))
+        print("\n".join(frame(cfgs, profiles, snap, mine, cols, theme, None, blocked=blocked,
+                               columns=args.columns)))
         return 0
 
     poller = Poller(gh, cfgs, interval, store)
     poller.start()
-    offset = 0
+    offset, columns = 0, args.columns
     with Terminal() as term:
         while True:
             if poller.busy:
@@ -384,7 +410,7 @@ def cmd_watch(args) -> int:
                 status = f"next in {max(0, int(poller.next_at - time.monotonic()))}s"
             cols, rows = term.size()
             offset, page = term.draw(frame(cfgs, profiles, poller.snapshot, mine, cols, theme,
-                                           status, gh, blocked), rows, offset)
+                                           status, gh, blocked, columns), rows, offset)
             key = term.read_key(timeout=1.0)
             if key in ("q", "Q", "\x03"):
                 return 0
@@ -394,6 +420,8 @@ def cmd_watch(args) -> int:
                 mine, offset = not mine, 0
             elif key in ("b", "B"):
                 blocked, offset = not blocked, 0
+            elif key in ("l", "L"):
+                columns, offset = next_columns(columns), 0
             elif key in ("r", "R"):
                 poller.refresh()
             elif key in ("c", "C"):

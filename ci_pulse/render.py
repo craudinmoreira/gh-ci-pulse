@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import os
+import re
 import unicodedata
 from dataclasses import dataclass
 
@@ -240,13 +242,14 @@ def run_lines(run: RunView, cols: int, bar_scale: float, theme: Theme) -> list[s
     alias_w = max((text_width(j.alias) for j in real_jobs), default=0)
     runner_w = min(max((text_width(runner_cell(j)) for j in real_jobs), default=0), 22)
     fixed = 6 + alias_w + 2 + (runner_w + 2 if runner_w else 0)
-    bar_room = max(cols - fixed - 30, 10)
+    hist_w = len(" (no history)") if any(not j.has_history for j in real_jobs) else 0
+    bar_room = max(cols - fixed - 30 - hist_w, 10)
     for job in real_jobs:
         size = job.expected_total or 0
         width = round(bar_room * (size / bar_scale)) if bar_scale else bar_room
         width = max(min(width, bar_room), 4)
         bar = job_bar(job, width, theme)
-        status = truncate(job_status(job), cols - fixed - width - 3)
+        status = truncate(job_status(job), cols - fixed - width - 3 - hist_w)
         mark = theme.paint(ICON.get(job.state, ""), ICON_COLOR.get(job.state, ""))
         hist = "" if job.has_history else theme.paint(" (no history)", "38;5;242")
         runner = ""
@@ -267,22 +270,95 @@ def run_lines(run: RunView, cols: int, bar_scale: float, theme: Theme) -> list[s
     return lines
 
 
+COLUMN_MIN = 100   # narrowest column worth having: below it, bars get too short
+COLUMN_GAP = " │ "
+MAX_COLUMNS = 4
+
+
+def auto_columns(cols: int) -> int:
+    return max(1, min(MAX_COLUMNS, (cols + len(COLUMN_GAP)) // (COLUMN_MIN + len(COLUMN_GAP))))
+
+
+_ESC = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def fit(line: str, width: int) -> str:
+    """Cuts or pads `line` to exactly `width` cells, keeping its colour codes."""
+    out, w, i, styled = [], 0, 0, False
+    while i < len(line):
+        m = _ESC.match(line, i)
+        if m:
+            out.append(m.group())
+            styled = True
+            i = m.end()
+            continue
+        cw = 2 if unicodedata.east_asian_width(line[i]) in "WF" else 1
+        if w + cw > width:
+            break
+        out.append(line[i])
+        w += cw
+        i += 1
+    return "".join(out) + (RESET if styled else "") + " " * (width - w)
+
+
+def _group_header(group: Group, theme: Theme, cont: bool = False) -> str:
+    running = sum(1 for r in group.runs if r.state in (RUNNING, PENDING))
+    count = f"({len(group.runs)}" + (f", {running} running)" if running else ")")
+    return (theme.paint("● ", "36") + theme.paint(group.author, "1;36") + " "
+            + theme.paint("(cont.)" if cont else count, "38;5;245"))
+
+
+def _pack(blocks: list[tuple[list[str], str | None]], n: int) -> list[list[str]]:
+    """Newspaper layout: blocks (a run, never split) fill n columns top to bottom, with
+    the lowest height that fits. A column that opens in the middle of a group repeats
+    its header (the block's second item)."""
+    def fill(height: int) -> list[list[str]]:
+        columns = [[]]
+        for lines, cont in blocks:
+            col = columns[-1]
+            if col and len(col) + len(lines) > height and len(columns) < n:
+                columns.append(col := [])
+                if cont:
+                    col.append(cont)
+            col.extend(lines)
+        return columns
+
+    total = sum(len(b) for b, _ in blocks)
+    height = max(math.ceil(total / n), max((len(b) for b, _ in blocks), default=0))
+    while True:
+        columns = fill(height)
+        if max(len(c) for c in columns) <= height or height >= total + n:
+            return columns
+        height += 1
+
+
 def render(groups: list[Group], cols: int, bar_scale: float, theme: Theme,
-           header: str, footer: str, runners: str | None = None) -> list[str]:
+           header: str, footer: str, runners: str | None = None, columns: int = 1) -> list[str]:
     # header and runner line form the first element: they stay on top when scrolling
     lines = [header + (f"\n{runners}" if runners else ""), ""]
     if not groups:
         lines.append(theme.paint("  no active or recent pipelines.", "38;5;245"))
+        return lines + [footer]
+    columns = max(1, min(columns, len(sum((g.runs for g in groups), []))))
+    width = (cols - len(COLUMN_GAP) * (columns - 1)) // columns
+    blocks = []
     for group in groups:
-        running = sum(1 for r in group.runs if r.state in (RUNNING, PENDING))
-        count = f"({len(group.runs)}" + (f", {running} running)" if running else ")")
-        lines.append(theme.paint("● ", "36") + theme.paint(group.author, "1;36") + " "
-                     + theme.paint(count, "38;5;245"))
-        for run in group.runs:
-            lines.extend(run_lines(run, cols, bar_scale, theme))
-        lines.append("")
-    lines.append(footer)
-    return lines
+        cont = _group_header(group, theme, cont=True)
+        for i, run in enumerate(group.runs):
+            block = run_lines(run, width, bar_scale, theme)
+            if i == 0:
+                block = [_group_header(group, theme)] + block
+            if i == len(group.runs) - 1:
+                block = block + [""]
+            blocks.append((block, None if i == 0 else cont))
+    if columns == 1:
+        return lines + [line for block, _ in blocks for line in block] + [footer]
+    packed = _pack(blocks, columns)
+    gap = theme.paint(COLUMN_GAP, "38;5;238")
+    for row in range(max(len(c) for c in packed)):
+        cells = [c[row] if row < len(c) else "" for c in packed]
+        lines.append(gap.join(fit(cell, width) for cell in cells).rstrip())
+    return lines + [footer]
 
 
 def default_theme() -> Theme:
