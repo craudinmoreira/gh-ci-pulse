@@ -319,7 +319,8 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
         bits.append(theme.paint(f"error: {snap.error}", "31"))
     footer = theme.paint(" · ".join(bits), "38;5;245")
     if status is not None:
-        footer += "\n" + theme.paint("[m] mine/all  [b] blocked  [r] refresh  [c] reload profile  [q] quit", "38;5;242")
+        footer += "\n" + theme.paint("[m] mine/all  [b] blocked  [r] refresh  [c] reload profile  "
+                                     "[↑↓ PgUp PgDn] scroll  [q] quit", "38;5;242")
     if not snap.fetched_at and not snap.error:
         return [header, "", theme.paint("  loading…", "38;5;245"), "", footer]
 
@@ -343,6 +344,16 @@ def _profile_status(cfgs, profiles, now) -> str:
     return " · ".join(parts)
 
 
+# key -> new scroll offset, from (offset, page size); draw() clamps it to the content
+SCROLL = {
+    "up": lambda o, p: o - 1, "k": lambda o, p: o - 1,
+    "down": lambda o, p: o + 1, "j": lambda o, p: o + 1,
+    "pgup": lambda o, p: o - p, "pgdn": lambda o, p: o + p, " ": lambda o, p: o + p,
+    "home": lambda o, p: 0, "g": lambda o, p: 0,
+    "end": lambda o, p: 1 << 30, "G": lambda o, p: 1 << 30,
+}
+
+
 def cmd_watch(args) -> int:
     cfgs, ctx = _load(args)
     root = ctx.root
@@ -364,6 +375,7 @@ def cmd_watch(args) -> int:
 
     poller = Poller(gh, cfgs, interval, store)
     poller.start()
+    offset = 0
     with Terminal() as term:
         while True:
             if poller.busy:
@@ -371,15 +383,17 @@ def cmd_watch(args) -> int:
             else:
                 status = f"next in {max(0, int(poller.next_at - time.monotonic()))}s"
             cols, rows = term.size()
-            term.draw(frame(cfgs, profiles, poller.snapshot, mine, cols, theme, status, gh,
-                            blocked), rows)
+            offset, page = term.draw(frame(cfgs, profiles, poller.snapshot, mine, cols, theme,
+                                           status, gh, blocked), rows, offset)
             key = term.read_key(timeout=1.0)
             if key in ("q", "Q", "\x03"):
                 return 0
-            if key in ("m", "M"):
-                mine = not mine
+            if key in SCROLL:
+                offset = SCROLL[key](offset, page)
+            elif key in ("m", "M"):
+                mine, offset = not mine, 0
             elif key in ("b", "B"):
-                blocked = not blocked
+                blocked, offset = not blocked, 0
             elif key in ("r", "R"):
                 poller.refresh()
             elif key in ("c", "C"):

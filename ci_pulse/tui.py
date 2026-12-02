@@ -7,11 +7,77 @@ console (Windows 10+; Windows Terminal has them on already).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import time
+from collections import deque
 
 WINDOWS = sys.platform == "win32"
+
+# Escape sequences of the keys that scroll. `\x1bO…` is the "application cursor" form,
+# which some terminals send for the mouse wheel in alternate-scroll mode.
+SEQUENCES = {
+    "\x1b[A": "up", "\x1bOA": "up", "\x1b[B": "down", "\x1bOB": "down",
+    "\x1b[5~": "pgup", "\x1b[6~": "pgdn",
+    "\x1b[H": "home", "\x1bOH": "home", "\x1b[1~": "home", "\x1b[7~": "home",
+    "\x1b[F": "end", "\x1bOF": "end", "\x1b[4~": "end", "\x1b[8~": "end",
+}
+_UNKNOWN_SEQ = re.compile(r"\x1b(\[[0-9;?]*[ -/]*[@-~]|O.)")
+# Windows console: second code of a special key (after \x00 or \xe0)
+WINDOWS_KEYS = {"H": "up", "P": "down", "I": "pgup", "Q": "pgdn", "G": "home", "O": "end"}
+
+
+def parse_keys(data: str) -> list[str]:
+    """Splits what was read into keys: single characters, or names of special keys.
+    Several keys may arrive in one read (key repeat, a mouse wheel notch)."""
+    keys, i = [], 0
+    while i < len(data):
+        if data[i] == "\x1b":
+            for seq, name in SEQUENCES.items():
+                if data.startswith(seq, i):
+                    keys.append(name)
+                    i += len(seq)
+                    break
+            else:
+                m = _UNKNOWN_SEQ.match(data, i)
+                i = m.end() if m else i + 1  # other special keys, lone Esc: ignored
+            continue
+        keys.append(data[i])
+        i += 1
+    return keys
+
+
+def viewport(lines: list[str], rows: int, offset: int) -> tuple[list[str], int, int]:
+    """Fits a frame in `rows` lines: the first element (header) and the last (footer)
+    stay put, the body between them scrolls from `offset`.
+
+    Elements may hold several lines ("\n"). Returns (lines to draw, offset clamped to
+    the content, lines per page). Hidden lines are announced at the top and bottom
+    of the body.
+    """
+    def flat(part):
+        return "\n".join(part).split("\n") if part else []
+
+    top, body, bottom = flat(lines[:1]), flat(lines[1:-1]), flat(lines[-1:]) if len(lines) > 1 else []
+    height = rows - len(top) - len(bottom)
+    if height < 3:  # tiny window: what fits, from the top
+        return (top + body + bottom)[:max(rows, 1)], 0, 1
+    if len(body) <= height:
+        return top + body + bottom, 0, height
+    offset = max(0, min(offset, len(body) - height + 1))
+    shown = []
+    if offset:
+        shown.append(f"\x1b[2m↑ {offset} more lines\x1b[0m")
+    room = height - len(shown)
+    if len(body) - offset > room:
+        room -= 1
+        below = len(body) - offset - room
+        shown += body[offset:offset + room]
+        shown.append(f"\x1b[2m↓ {below} more lines (↑↓ PgUp PgDn to scroll)\x1b[0m")
+    else:
+        shown += body[offset:]
+    return top + shown + bottom, offset, height - 2
 
 
 def enable_ansi() -> bool:
@@ -44,12 +110,14 @@ class Terminal:
             self.fd = sys.stdin.fileno()
             self.saved = termios.tcgetattr(self.fd)
             tty.setcbreak(self.fd)
-        sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J")
+        self.pending: deque[str] = deque()
+        # alternate screen, hidden cursor, mouse wheel sent as arrow keys (alternate scroll)
+        sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?1007h\x1b[H\x1b[2J")
         sys.stdout.flush()
         return self
 
     def __exit__(self, *exc) -> None:
-        sys.stdout.write("\x1b[?25h\x1b[?1049l")
+        sys.stdout.write("\x1b[?1007l\x1b[?25h\x1b[?1049l")
         sys.stdout.flush()
         if not WINDOWS:
             import termios
@@ -61,16 +129,18 @@ class Terminal:
         # Windows: writing to the last column wraps the line by itself
         return (size.columns - 1 if WINDOWS else size.columns), size.lines
 
-    def draw(self, lines: list[str], rows: int) -> None:
-        flat = "\n".join(lines).split("\n")
-        if len(flat) > rows:
-            hidden = len(flat) - rows + 1
-            flat = flat[: rows - 1] + [f"\x1b[2m… {hidden} more lines (enlarge the window)\x1b[0m"]
+    def draw(self, lines: list[str], rows: int, offset: int = 0) -> tuple[int, int]:
+        """Draws the frame scrolled to `offset`; returns (clamped offset, page size)."""
+        flat, offset, page = viewport(lines, rows, offset)
         out = "\x1b[H" + "".join(f"{line}\x1b[K\n" for line in flat[:-1]) + flat[-1] + "\x1b[K\x1b[J"
         sys.stdout.write(out)
         sys.stdout.flush()
+        return offset, page
 
     def read_key(self, timeout: float) -> str | None:
+        """A character, or the name of a scrolling key (up, down, pgup, pgdn, home, end)."""
+        if self.pending:
+            return self.pending.popleft()
         if WINDOWS:
             import msvcrt
 
@@ -78,9 +148,8 @@ class Terminal:
             while time.monotonic() < end:
                 if msvcrt.kbhit():
                     key = msvcrt.getwch()
-                    if key in ("\x00", "\xe0"):  # special key (arrows, F1…): discard
-                        msvcrt.getwch()
-                        return None
+                    if key in ("\x00", "\xe0"):  # special key: arrows, PgUp…
+                        return WINDOWS_KEYS.get(msvcrt.getwch())
                     return key
                 time.sleep(0.05)
             return None
@@ -90,4 +159,5 @@ class Terminal:
         ready, _, _ = select.select([self.fd], [], [], timeout)
         if not ready:
             return None
-        return os.read(self.fd, 32).decode(errors="ignore")[:1] or None
+        self.pending.extend(parse_keys(os.read(self.fd, 256).decode(errors="ignore")))
+        return self.pending.popleft() if self.pending else None

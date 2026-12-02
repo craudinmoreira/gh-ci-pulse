@@ -269,7 +269,8 @@ def run_lines(run: RunView, cols: int, bar_scale: float, theme: Theme) -> list[s
 
 def render(groups: list[Group], cols: int, bar_scale: float, theme: Theme,
            header: str, footer: str, runners: str | None = None) -> list[str]:
-    lines = [header] + ([runners] if runners else []) + [""]
+    # header and runner line form the first element: they stay on top when scrolling
+    lines = [header + (f"\n{runners}" if runners else ""), ""]
     if not groups:
         lines.append(theme.paint("  no active or recent pipelines.", "38;5;245"))
     for group in groups:
