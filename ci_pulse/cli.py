@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import sys
@@ -146,6 +147,8 @@ def _context(args) -> Context:
 
 def _load(args):
     ctx = _context(args)
+    if not args.config and not config_mod.find_config(ctx.repo, ctx.root, None, ctx.provider):
+        _autoinit(ctx)
     cfgs = config_mod.load(ctx.repo, ctx.root, args.config, ctx.provider)
     only = getattr(args, "workflow", None)
     if only:
@@ -491,6 +494,61 @@ def cmd_init(args) -> int:
     target.write_text(config_mod.render_toml(cfgs), encoding="utf-8")
     print(f"Configuration written to {target}. Adjust labels/aliases and run `{prog()} calibrate`.")
     return 0
+
+
+AUTOINIT_DAYS = 30  # a workflow with a run in this window is followed by the generated config
+
+
+def autoinit_disabled() -> bool:
+    return os.environ.get("CI_PULSE_NO_AUTOINIT", "").strip().lower() not in ("", "0", "false", "no")
+
+
+def pick_workflows(gh, repo: str, provider: str, now: datetime | None = None) -> dict[str, str]:
+    """{file: name} of the workflows worth following: active, with a recent run.
+
+    Falls back to those with any run at all; empty when the repo has never run CI.
+    """
+    now = now or now_utc()
+    available = {}
+    for wf in gh.workflows(repo):
+        path = wf.get("path") or ""
+        if provider == "github" and (wf.get("state", "active") != "active"
+                                     or not path.startswith(".github/workflows/")):
+            continue  # disabled, or dynamic (CodeQL, Dependabot, Pages…)
+        available[Path(path).name] = wf.get("name")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        latest = dict(zip(available, pool.map(
+            lambda f: gh.workflow_runs(repo, f, per_page=1), available)))
+    with_runs = {f: available[f] for f, runs in latest.items() if runs}
+    recent = {f: n for f, n in with_runs.items()
+              if (ts := parse_ts(latest[f][0].get("created_at")))
+              and now - ts <= timedelta(days=AUTOINIT_DAYS)}
+    return recent or with_runs
+
+
+def _autoinit(ctx: Context) -> Path | None:
+    """No configuration found: build one from the repo's workflows and save it in the
+    user config folder (the project stays untouched). Same result as `init --global`."""
+    if autoinit_disabled():
+        return None
+    gh = ctx.client()
+    print(f"{prog()}: no .ci-pulse.toml for {ctx.repo}; detecting workflows…", file=sys.stderr)
+    picked = pick_workflows(gh, ctx.repo, ctx.provider)
+    if not picked:
+        hint = "" if ctx.provider == "gitlab" else " --workflow <file.yml>"
+        raise FileNotFoundError(f"no .ci-pulse.toml found and no workflow of {ctx.repo} has run yet. "
+                                f"Run `{prog()} init{hint}`.")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        cfgs = list(pool.map(lambda f: _suggest(gh, ctx.repo, f, picked[f]), picked))
+    for cfg in cfgs:
+        cfg.provider = ctx.provider
+    target = config_mod.global_config_path(ctx.repo, ctx.provider)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(config_mod.render_toml(cfgs), encoding="utf-8")
+    print(f"{prog()}: following {', '.join(picked)}; configuration written to {target}.\n"
+          f"  Edit it, or choose with `{prog()} init --workflow <file.yml>`. "
+          f"Run `{prog()} calibrate` for better ETAs.", file=sys.stderr)
+    return target
 
 
 def _suggest(gh, repo: str, file: str, name: str | None):

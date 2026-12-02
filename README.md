@@ -66,6 +66,7 @@ Per-OS notes:
 
 ```sh
 cd my-project
+gh ci-pulse --all                              # works right away: see "First run" below
 gh ci-pulse init --workflow ci.yml --workflow deploy.yml  # writes .ci-pulse.toml at the repo root
 gh ci-pulse init --workflow ci.yml --global    # or in the user config folder (project untouched)
 gh ci-pulse calibrate                          # reads the latest green runs and writes the profile
@@ -255,6 +256,14 @@ changes the file.
 Lookup order: `--config`, `<repo root>/.ci-pulse.toml`, and the personal file in the
 user config folder (`<owner>__<repo>.toml`; see [Files](#files)). Examples in
 [`examples/`](examples/).
+
+**First run.** When none of them exists, `watch`, `calibrate` and `profile` build the
+configuration themselves, as `init --global` would: they follow the repo's active
+workflows that ran in the last 30 days (or, failing that, those that ever ran), pick
+the bar jobs from the latest green runs and save the result in the personal file,
+leaving the project untouched. It costs a few API calls once per repo. Edit that file,
+or replace it with `init --workflow … --force`. `CI_PULSE_NO_AUTOINIT=1` turns this
+off.
 
 A file follows **one or more workflows** (`[[workflows]]`, each with its jobs and its
 profile). Top-level keys apply to all of them; each `[[workflows]]` may override
