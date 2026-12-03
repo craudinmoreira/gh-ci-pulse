@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.4.0...v0.5.0) (2026-12-02)
+
+
+### Features
+
+* scroll the live panel when the runs do not fit ([#5](https://github.com/craudinmoreira/gh-ci-pulse/issues/5)) ([1798d61](https://github.com/craudinmoreira/gh-ci-pulse/commit/1798d61a709ddeb1f161bdc7c96e0fa75fbe2c87))
+* show runs side by side on wide terminals ([#6](https://github.com/craudinmoreira/gh-ci-pulse/issues/6)) ([8091d98](https://github.com/craudinmoreira/gh-ci-pulse/commit/8091d98f942a2b98585cce79f10e25ee7ae39ef3))
+
 ## [0.4.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.3.0...v0.4.0) (2026-12-02)
 
 
