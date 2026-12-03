@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import time
+import unicodedata
 from collections import deque
 
 WINDOWS = sys.platform == "win32"
@@ -24,6 +25,11 @@ SEQUENCES = {
     "\x1b[F": "end", "\x1bOF": "end", "\x1b[4~": "end", "\x1b[8~": "end",
 }
 _UNKNOWN_SEQ = re.compile(r"\x1b(\[[0-9;?]*[ -/]*[@-~]|O.)")
+_ESC = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+RESET = "\x1b[0m"
+# Synchronized output: the terminal shows the frame only once it is complete.
+# Terminals that do not know it ignore it.
+SYNC_START, SYNC_END = "\x1b[?2026h", "\x1b[?2026l"
 # Windows console: second code of a special key (after \x00 or \xe0)
 WINDOWS_KEYS = {"H": "up", "P": "down", "I": "pgup", "Q": "pgdn", "G": "home", "O": "end"}
 
@@ -46,6 +52,44 @@ def parse_keys(data: str) -> list[str]:
         keys.append(data[i])
         i += 1
     return keys
+
+
+def clip(line: str, width: int) -> tuple[str, int]:
+    """Cuts `line` to at most `width` cells, keeping its colour codes.
+    Returns (line, cells used)."""
+    out, w, i, styled = [], 0, 0, False
+    while i < len(line):
+        m = _ESC.match(line, i)
+        if m:
+            out.append(m.group())
+            styled = True
+            i = m.end()
+            continue
+        cw = 2 if unicodedata.east_asian_width(line[i]) in "WF" else 1
+        if w + cw > width:
+            break
+        out.append(line[i])
+        w += cw
+        i += 1
+    return "".join(out) + (RESET if styled else ""), w
+
+
+def compose(lines: list[str], cols: int, rows: int) -> str:
+    """The escape sequence that paints `lines` (already fitted to `rows`).
+
+    Each line is cut to the width and placed by position, never by a newline: a line
+    wider than the terminal would wrap, the screen would scroll and every redraw
+    would jump. The frame goes out as one synchronized update.
+    """
+    out = [SYNC_START]
+    for row, line in enumerate(lines[:rows], 1):
+        text, used = clip(line, cols)
+        # clearing from a full line's last cell would erase that cell
+        out.append(f"\x1b[{row};1H{text}" + ("\x1b[K" if used < cols else ""))
+    if len(lines) < rows:
+        out.append(f"\x1b[{len(lines) + 1};1H\x1b[J")
+    out.append(SYNC_END)
+    return "".join(out)
 
 
 def viewport(lines: list[str], rows: int, offset: int) -> tuple[list[str], int, int]:
@@ -111,6 +155,7 @@ class Terminal:
             self.saved = termios.tcgetattr(self.fd)
             tty.setcbreak(self.fd)
         self.pending: deque[str] = deque()
+        self.last = ""
         # alternate screen, hidden cursor, mouse wheel sent as arrow keys (alternate scroll)
         sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?1007h\x1b[H\x1b[2J")
         sys.stdout.flush()
@@ -132,10 +177,25 @@ class Terminal:
     def draw(self, lines: list[str], rows: int, offset: int = 0) -> tuple[int, int]:
         """Draws the frame scrolled to `offset`; returns (clamped offset, page size)."""
         flat, offset, page = viewport(lines, rows, offset)
-        out = "\x1b[H" + "".join(f"{line}\x1b[K\n" for line in flat[:-1]) + flat[-1] + "\x1b[K\x1b[J"
-        sys.stdout.write(out)
-        sys.stdout.flush()
+        out = compose(flat, self.size()[0], rows)
+        if out != self.last:  # an unchanged frame is not sent again
+            sys.stdout.write(out)
+            sys.stdout.flush()
+            self.last = out
         return offset, page
+
+    def read_keys(self, timeout: float) -> list[str]:
+        """Every key already typed, waiting up to `timeout` for the first. A mouse wheel
+        notch sends several arrows at once: they are handled before one redraw."""
+        first = self.read_key(timeout)
+        if first is None:
+            return []
+        keys = [first]
+        while True:
+            key = self.read_key(0)
+            if key is None:
+                return keys
+            keys.append(key)
 
     def read_key(self, timeout: float) -> str | None:
         """A character, or the name of a scrolling key (up, down, pgup, pgdn, home, end)."""
@@ -145,14 +205,15 @@ class Terminal:
             import msvcrt
 
             end = time.monotonic() + timeout
-            while time.monotonic() < end:
+            while True:  # checks at least once, so timeout=0 still sees a typed key
                 if msvcrt.kbhit():
                     key = msvcrt.getwch()
                     if key in ("\x00", "\xe0"):  # special key: arrows, PgUp…
                         return WINDOWS_KEYS.get(msvcrt.getwch())
                     return key
+                if time.monotonic() >= end:
+                    return None
                 time.sleep(0.05)
-            return None
 
         import select
 

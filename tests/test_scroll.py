@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ci_pulse import cli  # noqa: E402
-from ci_pulse.tui import parse_keys, viewport  # noqa: E402
+from ci_pulse.tui import SYNC_END, SYNC_START, clip, compose, parse_keys, viewport  # noqa: E402
 
 
 def frame(n_body, header="H", footer="F1\nF2"):
@@ -71,6 +71,26 @@ class ScrollKeysTest(unittest.TestCase):
         self.assertEqual(cli.SCROLL["home"](30, 10), 0)
         _, offset, _ = viewport(frame(20), 10, cli.SCROLL["end"](0, 5))
         self.assertEqual(offset, 14)
+
+
+class ComposeTest(unittest.TestCase):
+    def test_lines_are_placed_by_position_inside_one_synchronized_update(self):
+        out = compose(["a", "b"], 10, 5)
+        self.assertTrue(out.startswith(SYNC_START) and out.endswith(SYNC_END))
+        self.assertIn("\x1b[1;1Ha\x1b[K", out)
+        self.assertIn("\x1b[2;1Hb\x1b[K", out)
+        self.assertIn("\x1b[3;1H\x1b[J", out)  # clears what is left below
+        self.assertNotIn("\n", out)  # a newline on the last row would scroll the screen
+
+    def test_wide_lines_are_cut_so_they_never_wrap(self):
+        out = compose(["x" * 30, "\x1b[1mé" + "y" * 30 + "\x1b[0m"], 10, 2)
+        self.assertIn("\x1b[1;1H" + "x" * 10 + "\x1b[2;1H", out)  # full row: no clear
+        self.assertIn("\x1b[1mé" + "y" * 9 + "\x1b[0m" + SYNC_END, out)
+        self.assertNotIn("\x1b[J", out)  # the frame fills the screen
+
+    def test_clip_counts_wide_characters(self):
+        self.assertEqual(clip("日本語", 5), ("日本", 4))
+        self.assertEqual(clip("ab", 5), ("ab", 2))
 
 
 if __name__ == "__main__":
