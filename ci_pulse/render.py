@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import math
 import os
-import re
 import unicodedata
 from dataclasses import dataclass
 
 from .model import CANCELLED, DONE, FAILED, PENDING, RUNNING, SKIPPED, Group, JobView, RunView
+from .tui import clip
 
 RESET = "\x1b[0m"
 
@@ -279,26 +279,12 @@ def auto_columns(cols: int) -> int:
     return max(1, min(MAX_COLUMNS, (cols + len(COLUMN_GAP)) // (COLUMN_MIN + len(COLUMN_GAP))))
 
 
-_ESC = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def fit(line: str, width: int) -> str:
     """Cuts or pads `line` to exactly `width` cells, keeping its colour codes."""
-    out, w, i, styled = [], 0, 0, False
-    while i < len(line):
-        m = _ESC.match(line, i)
-        if m:
-            out.append(m.group())
-            styled = True
-            i = m.end()
-            continue
-        cw = 2 if unicodedata.east_asian_width(line[i]) in "WF" else 1
-        if w + cw > width:
-            break
-        out.append(line[i])
-        w += cw
-        i += 1
-    return "".join(out) + (RESET if styled else "") + " " * (width - w)
+    text, used = clip(line, width)
+    return text + " " * (width - used)
 
 
 def _group_header(group: Group, theme: Theme, cont: bool = False) -> str:

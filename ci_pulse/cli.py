@@ -411,21 +411,22 @@ def cmd_watch(args) -> int:
             cols, rows = term.size()
             offset, page = term.draw(frame(cfgs, profiles, poller.snapshot, mine, cols, theme,
                                            status, gh, blocked, columns), rows, offset)
-            key = term.read_key(timeout=1.0)
-            if key in ("q", "Q", "\x03"):
-                return 0
-            if key in SCROLL:
-                offset = SCROLL[key](offset, page)
-            elif key in ("m", "M"):
-                mine, offset = not mine, 0
-            elif key in ("b", "B"):
-                blocked, offset = not blocked, 0
-            elif key in ("l", "L"):
-                columns, offset = next_columns(columns), 0
-            elif key in ("r", "R"):
-                poller.refresh()
-            elif key in ("c", "C"):
-                profiles = _profiles(cfgs, root)
+            # all keys typed since the last frame, then one redraw
+            for key in term.read_keys(timeout=1.0):
+                if key in ("q", "Q", "\x03"):
+                    return 0
+                if key in SCROLL:
+                    offset = SCROLL[key](offset, page)
+                elif key in ("m", "M"):
+                    mine, offset = not mine, 0
+                elif key in ("b", "B"):
+                    blocked, offset = not blocked, 0
+                elif key in ("l", "L"):
+                    columns, offset = next_columns(columns), 0
+                elif key in ("r", "R"):
+                    poller.refresh()
+                elif key in ("c", "C"):
+                    profiles = _profiles(cfgs, root)
 
 
 # ---- calibrate / init / profile ---------------------------------------------------------
