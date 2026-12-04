@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.5.0...v0.6.0) (2026-12-04)
+
+
+### Features
+
+* compact layout for narrow terminals ([#11](https://github.com/craudinmoreira/gh-ci-pulse/issues/11)) ([c3890b4](https://github.com/craudinmoreira/gh-ci-pulse/commit/c3890b457817a5d3677a06bb6e6679750be086f1))
+* settings overlay in the live panel ([#12](https://github.com/craudinmoreira/gh-ci-pulse/issues/12)) ([27b6fb5](https://github.com/craudinmoreira/gh-ci-pulse/commit/27b6fb5a8814ed8419f029da48c0c7581bc8f8fa))
+
+
+### Bug Fixes
+
+* stop the panel from flickering while scrolling ([#10](https://github.com/craudinmoreira/gh-ci-pulse/issues/10)) ([9abaa1e](https://github.com/craudinmoreira/gh-ci-pulse/commit/9abaa1ed415adf5f081901bd3dba9a4480366589))
+
 ## [0.5.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.4.0...v0.5.0) (2026-12-02)
 
 
