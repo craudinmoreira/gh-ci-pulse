@@ -84,6 +84,7 @@ class JobView:
     median_total: float | None = None  # historical median of the whole job
     runner_name: str | None = None   # runner that picked up the job (already shortened)
     runner_wait: str | None = None   # no runner yet: requested labels
+    hosted: bool = False             # the provider's own runner (@github, @gitlab)
 
 
 @dataclass
@@ -198,7 +199,7 @@ def build_job(job: dict | None, name: str, cfg, profile: Profile, now: datetime)
         name, alias, state, steps, rclass,
         sum(s.expected for s in steps), elapsed, eta, current,
         has_history=stat is not None, runner_name=runner_name, runner_wait=runner_wait,
-        median_total=stat.total_median if stat else None,
+        median_total=stat.total_median if stat else None, hosted=bool(runner_name) and hosted(job),
     )
 
 
