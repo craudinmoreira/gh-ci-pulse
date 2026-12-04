@@ -82,7 +82,7 @@ class PollerTest(unittest.TestCase):
             def workflow_runs(self, *a, **k):
                 raise KeyError("unexpected")
 
-        poller = cli.Poller(Boom(), [CFG], interval=3600)
+        poller = cli.Poller(Boom(), [CFG])
         poller.start()
         poller.cycle_done.wait(5)
         self.assertTrue(poller.is_alive())
