@@ -88,7 +88,7 @@ class RenderColumnsTest(unittest.TestCase):
 class ColumnsOptionTest(unittest.TestCase):
     def test_flag(self):
         parse = cli.build_parser().parse_args
-        self.assertEqual(parse(["watch"]).columns, 0)
+        self.assertIsNone(parse(["watch"]).columns)  # from the config (auto by default)
         self.assertEqual(parse(["watch", "--columns", "2"]).columns, 2)
         self.assertEqual(parse(["watch", "--columns", "auto"]).columns, 0)
         with self.assertRaises(argparse.ArgumentTypeError):

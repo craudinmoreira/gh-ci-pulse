@@ -80,9 +80,9 @@ gh ci-pulse profile                            # show the calibrated profile
 gh ci-pulse metrics                            # history: runners, jobs, failures
 ```
 
-Keys in the panel: `m` toggles mine/all, `b` toggles blocked PRs only, `r` refreshes
-now, `c` reloads the profile from disk (after a `calibrate` in another terminal), `q`
-quits. When the runs do not fit, the list scrolls between the fixed header and footer:
+Keys in the panel: `s` opens the [settings](#settings-in-the-panel), `m` toggles
+mine/all, `b` toggles blocked PRs only, `r` refreshes now, `c` reloads the profile from
+disk (after a `calibrate` in another terminal), `q` quits. When the runs do not fit, the list scrolls between the fixed header and footer:
 `↑`/`↓` (or `k`/`j`, or the mouse wheel), `PgUp`/`PgDn` (or space), `Home`/`End` (or
 `g`/`G`).
 
@@ -119,6 +119,51 @@ m mine/all  b blocked  r refresh  c profile  l cols  q quit
 
 `density = "full"` (or `--density full`) keeps the wide layout at any width;
 `"compact"` forces the narrow one.
+
+### Settings in the panel
+
+`s` opens a box over the panel with what can change while it runs:
+
+```
+╭─ Settings ─────────────────────────────────────────── esc close ─╮
+│ View                                                             │
+│   Filter               all •                                     │
+│   Blocked only         off                                       │
+│   Columns              auto                                      │
+│ › Density              ‹ auto (now compact) ›                    │
+│ Polling                                                          │
+│   Poll interval        30s                                       │
+│   Keep finished runs   20m                                       │
+│   Merge status         on                                        │
+│   New step weight      10s                                       │
+│ Steps and runners                                                │
+│   Hidden steps         1 regex  ›                                │
+│   Runner name strip    none  ›                                   │
+│ History and profile                                              │
+│   Record history       on                                        │
+│   Recalibrate profile  Enter to run                              │
+│ Files                                                            │
+│   config   ~/code/app/.ci-pulse.toml                             │
+│   saved to ~/.config/gh-ci-pulse/acme__app.local.toml (not yet)  │
+├──────────────────────────────────────────────────────────────────┤
+│ Layout. auto: compact when a column is under 90 cells.           │
+│ • 1 change in use, not saved: w keeps them                       │
+│ ↑↓ pick  ←→ change  enter edit  u reset  w save  esc close       │
+╰──────────────────────────────────────────────────────────────────╯
+```
+
+- `↑↓` pick, `←→` (or Enter) change, Enter on a number types it, Enter on a list opens
+  it (`a` add, Enter edit, `d` delete; regexes are checked as you confirm).
+- Changes apply **at once**: the poll interval, which finished runs stay, merge status,
+  hidden steps and runner names, recording the history. **Recalibrate profile** runs
+  `calibrate` in the background and puts the new medians in use when it ends.
+- `•` marks a value that differs from what the files say. `w` saves: only the settings
+  that differ from the configuration file go to a personal overrides file,
+  `<owner>__<repo>.local.toml` in the user config folder, applied on top of the file
+  (every workflow) the next time. The project's `.ci-pulse.toml` is never written. `u`
+  puts back the file's value; saving with nothing left to override removes the file.
+- Command-line flags (`--all`, `--blocked`, `--columns`, `--density`, `--interval`) win
+  over both files for that run; save afterwards to keep them.
 
 `-R owner/repo` runs outside the project directory (the repo URL works too).
 
@@ -317,6 +362,9 @@ older format, with top-level `workflow` + `[[jobs]]`, is still accepted.
 | `runner_strip` | `[]` | regexes stripped from runner names on screen (e.g. `"^my-project-"`) |
 | `merge_status` | `true` | PR conflicts and reviews under each run (see [Merge status](#merge-status)) |
 | `density` | `"auto"` | layout: `auto` (compact below 90 cells per column), `full` or `compact` |
+| `filter` | `"mine"` | whose PRs the panel starts with: `mine` or `all` (`--all`/`--mine` win) |
+| `blocked_only` | `false` | start with only blocked PRs (`--blocked`) |
+| `columns` | `"auto"` | runs side by side: `"auto"` or 1 to 4 (`--columns`) |
 | `profile.runs` | `50` | green runs used for calibration |
 | `profile.path` | user cache | where to write/read the profile (only with a single workflow) |
 | `metrics.enabled` | `true` | the panel records finished runs in the history |
@@ -341,7 +389,7 @@ are grouped as `event · branch`.
 
 | | Linux / macOS | Windows |
 |---|---|---|
-| personal configuration | `~/.config/gh-ci-pulse/` | `%APPDATA%\gh-ci-pulse\` |
+| personal configuration (and `*.local.toml` saved settings) | `~/.config/gh-ci-pulse/` | `%APPDATA%\gh-ci-pulse\` |
 | profiles (cache) | `~/.cache/gh-ci-pulse/` | `%LOCALAPPDATA%\gh-ci-pulse\cache\` |
 | history (SQLite) | `~/.local/share/gh-ci-pulse/` | `%LOCALAPPDATA%\gh-ci-pulse\` |
 
@@ -384,8 +432,8 @@ Layout: `api.py` (client base: CLI call, ETag, rate limit), `github.py` /
 `providers.py` (provider detection), `paths.py` (per-OS folders), `_toml.py` (TOML
 reader for Python < 3.11), `profile.py` (calibration, pure), `metrics.py` (SQLite
 history, sync and report), `model.py` (display state, pure, takes `now`),
-`render.py` (ANSI), `tui.py` (alternate screen and keyboard, POSIX and Windows),
-`cli.py` (commands).
+`render.py` (ANSI), `settings.py` (the settings overlay), `tui.py` (alternate screen
+and keyboard, POSIX and Windows), `cli.py` (commands).
 
 ### Releases
 

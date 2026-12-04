@@ -20,6 +20,7 @@ WINDOWS = sys.platform == "win32"
 # which some terminals send for the mouse wheel in alternate-scroll mode.
 SEQUENCES = {
     "\x1b[A": "up", "\x1bOA": "up", "\x1b[B": "down", "\x1bOB": "down",
+    "\x1b[C": "right", "\x1bOC": "right", "\x1b[D": "left", "\x1bOD": "left",
     "\x1b[5~": "pgup", "\x1b[6~": "pgdn",
     "\x1b[H": "home", "\x1bOH": "home", "\x1b[1~": "home", "\x1b[7~": "home",
     "\x1b[F": "end", "\x1bOF": "end", "\x1b[4~": "end", "\x1b[8~": "end",
@@ -31,7 +32,11 @@ RESET = "\x1b[0m"
 # Terminals that do not know it ignore it.
 SYNC_START, SYNC_END = "\x1b[?2026h", "\x1b[?2026l"
 # Windows console: second code of a special key (after \x00 or \xe0)
-WINDOWS_KEYS = {"H": "up", "P": "down", "I": "pgup", "Q": "pgdn", "G": "home", "O": "end"}
+WINDOWS_KEYS = {"H": "up", "P": "down", "I": "pgup", "Q": "pgdn", "G": "home", "O": "end",
+                "K": "left", "M": "right"}
+# Keys that mean the same everywhere, under one name
+ALIASES = {"\r": "enter", "\n": "enter", "\x7f": "backspace", "\x08": "backspace",
+           "\x1b": "esc"}
 
 
 def parse_keys(data: str) -> list[str]:
@@ -39,6 +44,10 @@ def parse_keys(data: str) -> list[str]:
     Several keys may arrive in one read (key repeat, a mouse wheel notch)."""
     keys, i = [], 0
     while i < len(data):
+        if data[i] == "\x1b" and (i + 1 == len(data) or data[i + 1] == "\x1b"):
+            keys.append("esc")  # Esc on its own (not the start of a sequence)
+            i += 1
+            continue
         if data[i] == "\x1b":
             for seq, name in SEQUENCES.items():
                 if data.startswith(seq, i):
@@ -49,7 +58,7 @@ def parse_keys(data: str) -> list[str]:
                 m = _UNKNOWN_SEQ.match(data, i)
                 i = m.end() if m else i + 1  # other special keys, lone Esc: ignored
             continue
-        keys.append(data[i])
+        keys.append(ALIASES.get(data[i], data[i]))
         i += 1
     return keys
 
@@ -124,6 +133,39 @@ def viewport(lines: list[str], rows: int, offset: int) -> tuple[list[str], int, 
     return top + shown + bottom, offset, height - 2
 
 
+def plain(line: str) -> str:
+    return _ESC.sub("", line)
+
+
+def stamp(lines: list[str], box: list[str], cols: int, rows: int) -> list[str]:
+    """Lays `box` (lines of equal width) over the middle of a drawn frame, whose lines
+    are dimmed and lose their colours, so the box reads as a layer on top."""
+    base = [plain(line) for line in lines[:rows]] + [""] * max(0, rows - len(lines))
+    box = box[:rows]
+    width = max((clip(b, cols)[1] for b in box), default=0)
+    top, left = max(0, (rows - len(box)) // 2), max(0, (cols - width) // 2)
+    out = []
+    for row, line in enumerate(base):
+        if top <= row < top + len(box):
+            text, used = clip(line, left)
+            right = _skip(line, left + width)
+            out.append(f"\x1b[2m{text}{' ' * (left - used)}{RESET}{box[row - top]}"
+                       f"\x1b[2m{right}{RESET}")
+        else:
+            out.append(f"\x1b[2m{line}{RESET}" if line else "")
+    return out
+
+
+def _skip(text: str, cells: int) -> str:
+    """`text` (without colours) from cell `cells` on."""
+    w = 0
+    for i, c in enumerate(text):
+        if w >= cells:
+            return (" " if w > cells else "") + text[i:]  # a wide character cut in half
+        w += 2 if unicodedata.east_asian_width(c) in "WF" else 1
+    return ""
+
+
 def enable_ansi() -> bool:
     """Enables ANSI sequences on the Windows console. Nothing to do elsewhere."""
     if not WINDOWS:
@@ -174,10 +216,15 @@ class Terminal:
         # Windows: writing to the last column wraps the line by itself
         return (size.columns - 1 if WINDOWS else size.columns), size.lines
 
-    def draw(self, lines: list[str], rows: int, offset: int = 0) -> tuple[int, int]:
-        """Draws the frame scrolled to `offset`; returns (clamped offset, page size)."""
+    def draw(self, lines: list[str], rows: int, offset: int = 0,
+             box: list[str] | None = None) -> tuple[int, int]:
+        """Draws the frame scrolled to `offset`, with `box` (an overlay) on top;
+        returns (clamped offset, page size)."""
         flat, offset, page = viewport(lines, rows, offset)
-        out = compose(flat, self.size()[0], rows)
+        cols = self.size()[0]
+        if box:
+            flat = stamp(flat, box, cols, rows)
+        out = compose(flat, cols, rows)
         if out != self.last:  # an unchanged frame is not sent again
             sys.stdout.write(out)
             sys.stdout.flush()
@@ -210,7 +257,7 @@ class Terminal:
                     key = msvcrt.getwch()
                     if key in ("\x00", "\xe0"):  # special key: arrows, PgUp…
                         return WINDOWS_KEYS.get(msvcrt.getwch())
-                    return key
+                    return ALIASES.get(key, key)
                 if time.monotonic() >= end:
                     return None
                 time.sleep(0.05)

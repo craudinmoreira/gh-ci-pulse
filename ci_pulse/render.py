@@ -7,7 +7,7 @@ import os
 import unicodedata
 from dataclasses import dataclass
 
-from .config import DENSITIES  # noqa: F401 - re-exported for the CLI
+from .config import DENSITIES, MAX_COLUMNS  # noqa: F401 - DENSITIES re-exported for the CLI
 from .model import CANCELLED, DONE, FAILED, PENDING, RUNNING, SKIPPED, Group, JobView, RunView
 from .tui import clip
 
@@ -392,7 +392,6 @@ def is_compact(density: str, width: int) -> bool:
 
 COLUMN_MIN = 100   # narrowest column worth having: below it, bars get too short
 COLUMN_GAP = " │ "
-MAX_COLUMNS = 4
 
 
 def auto_columns(cols: int) -> int:

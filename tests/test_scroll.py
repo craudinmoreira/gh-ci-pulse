@@ -23,8 +23,13 @@ class ParseKeysTest(unittest.TestCase):
     def test_mouse_wheel_burst_in_application_mode(self):
         self.assertEqual(parse_keys("\x1bOB\x1bOB\x1bOB"), ["down"] * 3)
 
-    def test_unknown_sequences_and_lone_escape_are_ignored(self):
-        self.assertEqual(parse_keys("\x1b[15~m\x1b"), ["m"])  # F5, then m, then Esc
+    def test_unknown_sequences_are_ignored_lone_escape_is_esc(self):
+        self.assertEqual(parse_keys("\x1b[15~m\x1b"), ["m", "esc"])  # F5, then m, then Esc
+        self.assertEqual(parse_keys("\x1b\x1b[A"), ["esc", "up"])
+        self.assertEqual(parse_keys("\x1b[D\x1bOC"), ["left", "right"])
+
+    def test_enter_and_backspace_have_one_name(self):
+        self.assertEqual(parse_keys("a\r\n\x7f\x08"), ["a", "enter", "enter", "backspace", "backspace"])
 
 
 class ViewportTest(unittest.TestCase):

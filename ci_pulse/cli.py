@@ -21,10 +21,12 @@ from . import providers
 from .api import CliError, git_root, now_utc, parse_ts
 from .gitlab import PIPELINE_FILE
 from .model import build_run, group_runs, match_pull, merge_usage, runner_usage, select_runs
+from .config import MAX_COLUMNS, OVERRIDE_KEYS
 from .profile import MIN_SAMPLES, Profile, calibrate
 from .render import (
     DENSITIES, Theme, auto_columns, default_theme, fmt_dur, is_compact, render, runners_line,
 )
+from .settings import Overlay
 from .tui import Terminal
 
 
@@ -82,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--interval", type=int, help="seconds between API polls")
     w.add_argument("--once", action="store_true", help="print one frame and exit")
     w.add_argument("--no-color", action="store_true")
-    w.add_argument("--columns", type=_columns_arg, default=0, metavar="N|auto",
+    w.add_argument("--columns", type=_columns_arg, metavar="N|auto",
                    help="runs side by side in N columns (default: auto, by terminal width; "
                         "key l cycles it)")
     w.add_argument("--density", choices=DENSITIES,
@@ -197,7 +199,8 @@ def fetch(gh, cfgs: list, snap: Snapshot) -> Snapshot:
         me_f = pool.submit(gh.login) if not snap.me else None
         runs_fs = [pool.submit(gh.workflow_runs, c.repo, c.workflow, per_page=50) for c in cfgs]
         pulls_f = gates_f = None
-        if not pulls_at or time.monotonic() - pulls_at > 60:  # PRs change little: 1x/min
+        stale_gates = gates and pulls and "gate" not in pulls[0]  # merge status just turned on
+        if not pulls_at or time.monotonic() - pulls_at > 60 or stale_gates:  # PRs: 1x/min
             pulls_f = pool.submit(gh.open_pulls, repo)
             gates_f = pool.submit(gh.pull_gates, repo) if gates else None
         me = me_f.result() if me_f else snap.me
@@ -255,12 +258,12 @@ def open_store(cfgs: list):
 class Poller(threading.Thread):
     """Polls the API in the background; the screen keeps redrawing and reading keys."""
 
-    def __init__(self, gh, cfgs: list, interval: int, store=None) -> None:
+    def __init__(self, gh, cfgs: list, store=None) -> None:
         super().__init__(daemon=True)
-        self.gh, self.cfgs, self.interval, self.store = gh, cfgs, interval, store
+        self.gh, self.cfgs, self.store = gh, cfgs, store
         self.snapshot = Snapshot()
         self.busy = True
-        self.next_at = 0.0
+        self.last_at = 0.0
         self.wake = threading.Event()
         self.cycle_done = threading.Event()  # signals end of cycle (tests)
 
@@ -280,14 +283,19 @@ class Poller(threading.Thread):
                                         error=f"{type(exc).__name__}: {exc}"[:120])
             self.cycle_done.set()
             self.busy = False
-            self.next_at = time.monotonic() + self.interval
-            self.wake.wait(self.interval)
+            self.last_at = time.monotonic()
+            # the interval is read again while waiting: the settings may change it
+            while not self.wake.wait(0.5) and time.monotonic() < self.next_at:
+                pass
             self.wake.clear()
+
+    @property
+    def next_at(self) -> float:
+        return self.last_at + self.cfgs[0].interval_seconds
 
 
 def _columns_arg(value: str) -> int:
     """`auto` -> 0; otherwise 1..MAX_COLUMNS."""
-    from .render import MAX_COLUMNS
     if value == "auto":
         return 0
     if not value.isdigit() or not 1 <= int(value) <= MAX_COLUMNS:
@@ -358,8 +366,8 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
         bits = [error] + bits if compact else bits + [error]
     footer = theme.paint(" · ".join(b for b in bits if b), "38;5;245")
     if status is not None:
-        keys = ("m mine/all  b blocked  r refresh  c profile  l cols  q quit" if compact else
-                "[m] mine/all  [b] blocked  [r] refresh  [c] reload profile  "
+        keys = ("s settings  m mine/all  b blocked  r refresh  q quit" if compact else
+                "[s] settings  [m] mine/all  [b] blocked  [r] refresh  [c] reload profile  "
                 "[l] columns  [↑↓ PgUp PgDn] scroll  [q] quit")
         footer += "\n" + theme.paint(keys, "38;5;242")
     if not snap.fetched_at and not snap.error:
@@ -398,15 +406,33 @@ SCROLL = {
 }
 
 
+def apply_args(cfgs: list, args) -> None:
+    """Command-line flags win over the configuration (and its saved overrides)."""
+    for cfg in cfgs:
+        if args.all or args.mine:
+            cfg.filter = "all" if args.all else "mine"
+        if args.blocked:
+            cfg.blocked_only = True
+        if args.columns is not None:
+            cfg.columns = args.columns
+        if args.density:
+            cfg.density = args.density
+        if args.interval:
+            cfg.interval_seconds = max(1, args.interval)
+
+
+def watch_frame(cfgs, profiles, snap, cols, theme, status, gh=None) -> list[str]:
+    cfg = cfgs[0]
+    return frame(cfgs, profiles, snap, cfg.filter == "mine", cols, theme, status, gh,
+                 cfg.blocked_only, cfg.columns, cfg.density)
+
+
 def cmd_watch(args) -> int:
     cfgs, ctx = _load(args)
-    root = ctx.root
-    profiles = _profiles(cfgs, root)
+    saved = {key: getattr(cfgs[0], key) for key in OVERRIDE_KEYS}  # before the flags
+    apply_args(cfgs, args)
+    profiles = _profiles(cfgs, ctx.root)
     gh = ctx.client()
-    mine = not args.all
-    blocked = args.blocked
-    interval = args.interval or cfgs[0].interval_seconds
-    density = args.density or cfgs[0].density
     theme = Theme(color=False) if args.no_color else default_theme()
 
     store = open_store(cfgs)
@@ -415,13 +441,13 @@ def cmd_watch(args) -> int:
         cols = shutil.get_terminal_size((120, 40)).columns
         if not sys.stdout.isatty():
             theme = Theme(color=False)
-        print("\n".join(frame(cfgs, profiles, snap, mine, cols, theme, None, blocked=blocked,
-                               columns=args.columns, density=density)))
+        print("\n".join(watch_frame(cfgs, profiles, snap, cols, theme, None)))
         return 0
 
-    poller = Poller(gh, cfgs, interval, store)
+    poller = Poller(gh, cfgs, store)
     poller.start()
-    offset, columns = 0, args.columns
+    session = WatchSession(cfgs, ctx, poller, saved, profiles)
+    overlay, offset = None, 0
     with Terminal() as term:
         while True:
             if poller.busy:
@@ -429,24 +455,132 @@ def cmd_watch(args) -> int:
             else:
                 status = f"next in {max(0, int(poller.next_at - time.monotonic()))}s"
             cols, rows = term.size()
-            offset, page = term.draw(frame(cfgs, profiles, poller.snapshot, mine, cols, theme,
-                                           status, gh, blocked, columns, density), rows, offset)
+            session.width = cols
+            box = overlay.lines(cols, rows, theme) if overlay else None
+            offset, page = term.draw(watch_frame(cfgs, session.profiles, poller.snapshot, cols,
+                                                 theme, status, gh), rows, offset, box)
             # all keys typed since the last frame, then one redraw
             for key in term.read_keys(timeout=1.0):
-                if key in ("q", "Q", "\x03"):
+                if key == "\x03":
+                    return 0
+                if overlay:
+                    if not overlay.handle(key):
+                        overlay, offset = None, 0
+                    continue
+                cfg = cfgs[0]
+                if key in ("q", "Q"):
                     return 0
                 if key in SCROLL:
                     offset = SCROLL[key](offset, page)
+                elif key in ("s", "S"):
+                    overlay = Overlay(session)
                 elif key in ("m", "M"):
-                    mine, offset = not mine, 0
+                    session.set("filter", "all" if cfg.filter == "mine" else "mine")
+                    offset = 0
                 elif key in ("b", "B"):
-                    blocked, offset = not blocked, 0
+                    session.set("blocked_only", not cfg.blocked_only)
+                    offset = 0
                 elif key in ("l", "L"):
-                    columns, offset = next_columns(columns), 0
+                    session.set("columns", next_columns(cfg.columns))
+                    offset = 0
                 elif key in ("r", "R"):
                     poller.refresh()
                 elif key in ("c", "C"):
-                    profiles = _profiles(cfgs, root)
+                    session.reload_profiles()
+
+
+def _short(path) -> str:
+    text, home = str(path), str(Path.home())
+    return "~" + text[len(home):] if text.startswith(home) else text
+
+
+class WatchSession:
+    """What the settings overlay changes while the panel runs: every setting lives on the
+    workflows' Config objects (the same value on all of them), which the frame, the
+    model and the poller read on each use."""
+
+    def __init__(self, cfgs: list, ctx, poller, saved: dict, profiles: list) -> None:
+        self.cfgs, self.ctx, self.poller = cfgs, ctx, poller
+        self.saved = dict(saved)      # what the files say (configuration + overrides)
+        self.profiles = profiles
+        self.width = 120
+        self.status: str | None = None
+        self.calibrating = False
+
+    def get(self, key: str):
+        return getattr(self.cfgs[0], key)
+
+    def file_value(self, key: str):
+        return self.cfgs[0].file_values.get(key, self.saved[key])
+
+    def unsaved(self, key: str) -> bool:
+        return key in self.saved and self.get(key) != self.saved[key]
+
+    def set(self, key: str, value) -> str | None:
+        for cfg in self.cfgs:
+            setattr(cfg, key, list(value) if isinstance(value, (list, tuple)) else value)
+        if key == "metrics_enabled":
+            self.poller.store = open_store(self.cfgs) if value else None
+        if key in ("linger_minutes", "merge_status"):
+            self.poller.refresh()  # which runs and PRs to keep comes from the next poll
+        return None
+
+    def save(self) -> tuple[str, int]:
+        cfg = self.cfgs[0]
+        values = {key: self.get(key) for key in OVERRIDE_KEYS
+                  if self.get(key) != self.file_value(key)}
+        path = Path(cfg.overrides_path or config_mod.overrides_file(cfg.repo, cfg.provider))
+        config_mod.write_overrides(path, values)
+        self.saved = {key: self.get(key) for key in OVERRIDE_KEYS}
+        return _short(path), len(values)
+
+    def reload_profiles(self) -> None:
+        self.profiles = _profiles(self.cfgs, self.ctx.root)
+
+    def calibrate(self) -> str | None:
+        if self.calibrating:
+            return "already calibrating"
+        self.calibrating = True
+        threading.Thread(target=self._calibrate, daemon=True).start()
+        return None
+
+    def _calibrate(self) -> None:
+        try:
+            gh = self.ctx.client()
+            sampled = 0
+            for cfg in self.cfgs:
+                name = cfg.label or cfg.workflow
+                self.status = f"{name}: listing green runs…"
+
+                def progress(i, n, name=name):
+                    self.status = f"{name}: jobs of {i}/{n} runs"
+
+                data = calibrate(gh, cfg, cfg.profile_runs, progress)
+                Profile(data).save(cfg.resolved_profile_path(self.ctx.root))
+                sampled += data["runs_sampled"]
+            self.reload_profiles()
+            self.status = f"done: {sampled} runs, now in use"
+        except Exception as exc:  # noqa: BLE001 - shown in the overlay
+            self.status = f"failed: {exc}"[:100]
+        finally:
+            self.calibrating = False
+
+    def calibration(self) -> str | None:
+        return self.status
+
+    def density_now(self) -> str:
+        n = self.get("columns") or auto_columns(self.width)
+        width = (self.width - 3 * (n - 1)) // n
+        return "compact" if is_compact("auto", width) else "full"
+
+    def info(self) -> list[tuple[str, str]]:
+        cfg = self.cfgs[0]
+        over = Path(cfg.overrides_path or config_mod.overrides_file(cfg.repo, cfg.provider))
+        rows = [("config", _short(cfg.source or "?")),
+                ("saved to", _short(over) + ("" if over.is_file() else " (not yet)"))]
+        rows += [("profile", _short(c.resolved_profile_path(self.ctx.root))) for c in self.cfgs]
+        rows.append(("history", _short(cfg.resolved_metrics_path()) if cfg.metrics_enabled else "off"))
+        return rows
 
 
 # ---- calibrate / init / profile ---------------------------------------------------------
