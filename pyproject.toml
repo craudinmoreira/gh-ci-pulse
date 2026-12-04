@@ -27,3 +27,6 @@ ci-pulse = "ci_pulse.cli:run"
 
 [tool.setuptools]
 packages = ["ci_pulse"]
+
+[tool.setuptools.package-data]
+ci_pulse = ["dashboard.html"]

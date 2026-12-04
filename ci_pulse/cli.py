@@ -17,7 +17,7 @@ from pathlib import Path
 from . import __version__, prog
 from . import config as config_mod
 from . import metrics as metrics_mod
-from . import providers
+from . import paths, providers
 from .api import CliError, git_root, now_utc, parse_ts
 from .gitlab import PIPELINE_FILE
 from .model import build_run, group_runs, match_pull, merge_usage, runner_usage, select_runs
@@ -131,6 +131,12 @@ def build_parser() -> argparse.ArgumentParser:
     mq = msub.add_parser("query", parents=[common], help="run a SELECT on the database")
     mq.add_argument("sql")
     mq.set_defaults(func=cmd_metrics_query)
+    mh = msub.add_parser("html", parents=[common],
+                         help="charts of the history in one HTML file, opened in the browser")
+    mh.add_argument("--days", type=int, default=30, help="period in days (default: 30)")
+    mh.add_argument("--out", help="file to write (default: <user data folder>/reports/<repo>.html)")
+    mh.add_argument("--no-open", action="store_true", help="only write the file")
+    mh.set_defaults(func=cmd_metrics_html)
     mp = msub.add_parser("path", parents=[common], help="show where the database is")
     mp.set_defaults(func=cmd_metrics_path)
     return p
@@ -914,6 +920,30 @@ def cmd_metrics_report(args) -> int:
         print("\n".join(_table(["runner", "job", "kind", "failed step", "times"],
                                [[rname(f["runner"]), f["job_name"], f["failure_kind"] or "",
                                  f["failed_step"], str(f["failures"])] for f in failed], {4})))
-    print(f"\nFor dashboards: `{prog()} metrics export` (CSV) or open the database in "
-          "Grafana/Metabase/DuckDB; the v_* views come pre-aggregated.")
+    print(f"\nCharts: `{prog()} metrics html`. Elsewhere: `{prog()} metrics export` (CSV) or "
+          "open the database in Grafana/Metabase/DuckDB; the v_* views come pre-aggregated.")
+    return 0
+
+
+def cmd_metrics_html(args) -> int:
+    from . import dashboard
+    ctx, cfgs, store = _metrics_store(args)
+    since = now_utc() - timedelta(days=args.days)
+    data = dashboard.collect(store, ctx.repo, since,
+                             hide_steps=cfgs[0].hide_steps if cfgs else None,
+                             runner_strip=cfgs[0].runner_strip if cfgs else None)
+    if not data["jobs"]["t"]:
+        print(f"No finished jobs of {ctx.repo} in the last {args.days} days in {store.path}. "
+              f"Run `{prog()} metrics sync` (and keep the panel open: it records runs as they "
+              "finish).", file=sys.stderr)
+        return 1
+    prefix = "gitlab__" if ctx.provider == "gitlab" else ""
+    out = Path(args.out).expanduser() if args.out else (
+        paths.data_dir() / "reports" / f"{prefix}{config_mod.slug(ctx.repo)}.html")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(dashboard.render(data), encoding="utf-8")
+    print(f"{len(data['jobs']['t'])} jobs, last {args.days} days: {out}")
+    if not args.no_open:
+        import webbrowser
+        webbrowser.open(out.resolve().as_uri())
     return 0

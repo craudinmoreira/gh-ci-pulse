@@ -299,6 +299,7 @@ column), one per provider (`gh ci-pulse metrics path` shows where).
 ```sh
 gh ci-pulse metrics sync --days 30        # workflows in the .toml; --all-workflows for all
 gh ci-pulse metrics                       # report: runners, jobs per runner, failures
+gh ci-pulse metrics html                  # the same history as charts, in the browser
 gh ci-pulse metrics --days 7 --job "Unit tests"
 gh ci-pulse metrics export --out ./csv    # tables and views as CSV
 gh ci-pulse metrics query "SELECT * FROM v_runner_summary"
@@ -333,6 +334,32 @@ and aggregated views, recreated on every open:
 
 Turn off recording from the panel with `[metrics] enabled = false`; `[metrics] path`
 changes the file.
+
+### Charts (`metrics html`)
+
+`gh ci-pulse metrics html` writes one self-contained HTML file and opens it in the
+browser (`--days 30` by default, `--out file.html` to choose where, `--no-open` to only
+write it). It needs no server or internet connection and can be sent to someone as is.
+By default it goes to `reports/<owner>__<repo>.html` in the user data folder.
+
+- **Filters** in one row on top (period, workflow, gate, runner class, runner, and
+  whether to split by runner or by runner class) re-slice every chart and number below.
+- **Summary**: jobs, success rate, infrastructure failures, queue time, self-hosted busy
+  time and provider minutes (rounded up per job, as billed).
+- **Gate duration**: median of each gate per runner, with a line out to the p90 (9 in
+  10 jobs finish by then). Green jobs only, so a failure cut short does not make a gate
+  look fast.
+- **Trend**: one small chart per gate with its median over time and a band up to the p90.
+- **Runners**: queue time per runner, and busy time over time stacked by runner.
+- **Failures and steps**: failures per gate (code against infrastructure) with the
+  failure rate, the steps that fail most, and each gate's time split into its steps,
+  per runner. The step split uses the latest 150 green jobs of each gate × runner.
+
+Medians and p90s are computed in the page, from the jobs it carries. Every chart has a
+**Table** button with the same numbers, and the page follows the system's light or dark
+mode (the button at the top switches it). Runner names lose the `runner_strip` patterns
+and steps the `hide_steps` ones, as on the panel. The page needs history: keep the panel
+open (it records runs as they finish) or run `metrics sync` first.
 
 ## Configuration (`.ci-pulse.toml`)
 
@@ -433,7 +460,7 @@ Layout: `api.py` (client base: CLI call, ETag, rate limit), `github.py` /
 reader for Python < 3.11), `profile.py` (calibration, pure), `metrics.py` (SQLite
 history, sync and report), `model.py` (display state, pure, takes `now`),
 `render.py` (ANSI), `settings.py` (the settings overlay), `tui.py` (alternate screen
-and keyboard, POSIX and Windows), `cli.py` (commands).
+and keyboard, POSIX and Windows), `dashboard.py` + `dashboard.html` (`metrics html` page), `cli.py` (commands).
 
 ### Releases
 

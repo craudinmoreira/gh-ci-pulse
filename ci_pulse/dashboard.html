@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff;
+  --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --other: #a3a3a3;
+  --serious: #f18a59; --critical: #dc3c3d; --good-text: #006c10;
+  --wash: rgba(37,125,224,0.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --other: #6b6b6b;
+    --good-text: #53c556; --wash: rgba(51,140,237,0.14);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919;
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --other: #6b6b6b;
+  --good-text: #53c556; --wash: rgba(51,140,237,0.14);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 64px; }
+header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+h1 { font-size: 20px; margin: 0; font-weight: 600; }
+h1 .repo { color: var(--text-secondary); font-weight: 400; }
+.meta { color: var(--text-secondary); margin: 0; flex: 1; }
+h2 { font-size: 16px; font-weight: 600; margin: 32px 0 4px; }
+.lede { color: var(--text-secondary); margin: 0 0 12px; max-width: 80ch; }
+button, select { font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--ring); border-radius: 6px; padding: 5px 8px; }
+button { cursor: pointer; }
+button:hover, select:hover { border-color: var(--axis); }
+:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin: 16px 0 8px;
+  position: sticky; top: 0; z-index: 5; background: var(--page); padding: 10px 0;
+  border-bottom: 1px solid var(--grid); }
+.filters label { display: flex; flex-direction: column; gap: 2px; font-size: 12px;
+  color: var(--text-secondary); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;
+  margin-top: 16px; }
+.tile { background: var(--surface-1); border: 1px solid var(--ring); border-radius: 10px;
+  padding: 12px 14px; }
+.tile .label { color: var(--text-secondary); font-size: 13px; }
+.tile .value { font-size: 26px; font-weight: 600; margin-top: 2px; }
+.tile .sub { color: var(--text-secondary); font-size: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+.multiples { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.card { background: var(--surface-1); border: 1px solid var(--ring); border-radius: 10px;
+  padding: 14px 16px 10px; margin: 0 0 16px; min-width: 0; }
+.multiples .card, .grid2 .card { margin: 0; }
+.card-head { display: flex; gap: 12px; align-items: start; }
+.card-head > div { flex: 1; min-width: 0; }
+.card h3 { font-size: 14px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.card .sub { color: var(--text-secondary); font-size: 12px; margin: 2px 0 0; }
+.card .toggle { font-size: 12px; padding: 2px 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 4px; font-size: 12px;
+  color: var(--text-secondary); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.legend i.line { height: 2px; width: 14px; border-radius: 1px; }
+svg { display: block; overflow: visible; }
+svg text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg text.ink { fill: var(--text-primary); }
+svg .grid { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+svg .axis { stroke: var(--axis); stroke-width: 1; shape-rendering: crispEdges; }
+svg .hit { fill: transparent; cursor: default; }
+svg .hit:hover + .mark, svg .mark.hover { filter: brightness(1.12); }
+svg .hit:focus { outline: none; }
+svg .hit:focus-visible { stroke: var(--s1); stroke-width: 2; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; margin-top: 8px; }
+th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.nowrap { white-space: nowrap; }
+.table-wrap { max-height: 420px; overflow: auto; }
+.empty { color: var(--text-secondary); padding: 24px 0; }
+.note { color: var(--text-secondary); font-size: 12px; }
+.badge { display: inline-flex; align-items: center; gap: 4px; }
+.badge i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+#tip { position: fixed; z-index: 10; pointer-events: none; background: var(--surface-1);
+  border: 1px solid var(--ring); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.12); max-width: 320px; }
+#tip .title { color: var(--text-secondary); margin-bottom: 4px; }
+#tip .row { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+#tip .row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+#tip .row span { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; }
+#tip .key { width: 12px; height: 2px; border-radius: 1px; flex: none; }
+footer { margin-top: 40px; color: var(--text-secondary); font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ci-pulse <span class="repo" id="repo"></span></h1>
+    <p class="meta" id="meta"></p>
+    <button id="theme" type="button" aria-label="Toggle dark mode">Dark</button>
+  </header>
+  <div class="filters" id="filters"></div>
+  <section class="tiles" id="tiles" aria-label="Summary"></section>
+
+  <h2>Gate duration</h2>
+  <p class="lede">How long each job takes when it passes. Bar: median · thin line: up to the p90
+    (9 in 10 jobs finish by then). Green jobs only.</p>
+  <div id="gates"></div>
+
+  <h2>Trend</h2>
+  <p class="lede">Median duration of each gate over time, with the band up to the p90. Each
+    gate has its own scale. Green jobs only.</p>
+  <div class="multiples" id="trend"></div>
+
+  <h2>Runners</h2>
+  <p class="lede">How long jobs wait for a runner, and how busy each runner is.</p>
+  <div class="grid2"><div id="queue"></div><div id="busy"></div></div>
+
+  <h2>Failures and steps</h2>
+  <p class="lede">Where jobs fail (infrastructure: the job never reached the code, or the
+    runner was lost), and which steps make up each gate's time.</p>
+  <div class="grid2"><div id="failures"></div><div id="failed-steps"></div></div>
+  <div id="steps"></div>
+
+  <footer id="footer"></footer>
+</main>
+<div id="tip" role="tooltip" hidden></div>
+<script>
+"use strict";
+const D = /*__DATA__*/null;
+const J = D.jobs, N = J.t.length, S = D.step_rows;
+const SVGNS = "http://www.w3.org/2000/svg";
+const SLOTS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"];
+const OTHER = "--other";
+
+// ---- small helpers ---------------------------------------------------------------------
+function h(tag, attrs, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "text") e.textContent = v; else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children) if (c != null) e.append(c);
+  return e;
+}
+function s(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null) continue;
+    if (k === "text") e.textContent = v; else if (k === "color") e.style.fill = `var(${v})`;
+    else if (k === "stroke-color") e.style.stroke = `var(${v})`; else e.setAttribute(k, v);
+  }
+  if (parent) parent.append(e);
+  return e;
+}
+function quantile(sorted, q) {
+  if (!sorted.length) return null;
+  const p = (sorted.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (p - lo);
+}
+function stats(values) {
+  const v = values.filter(x => x != null).sort((a, b) => a - b);
+  const sum = v.reduce((a, b) => a + b, 0);
+  return { n: v.length, med: quantile(v, 0.5), p90: quantile(v, 0.9),
+           mean: v.length ? sum / v.length : null, sum };
+}
+function dur(x) {
+  if (x == null) return "–";
+  x = Math.round(x);
+  if (x < 60) return x + "s";
+  const m = Math.floor(x / 60), r = x % 60;
+  if (m < 60) return m + "m" + String(r).padStart(2, "0") + "s";
+  return Math.floor(m / 60) + "h" + String(m % 60).padStart(2, "0") + "m";
+}
+function hours(x) { return x < 36000 ? (x / 3600).toFixed(1) + "h" : Math.round(x / 3600) + "h"; }
+function pct(x) { return x == null ? "–" : (x * 100).toFixed(x < 0.1 ? 1 : 0) + "%"; }
+function count(x) { return x >= 10000 ? (x / 1000).toFixed(1) + "K" : x.toLocaleString("en"); }
+const DUR_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200,
+                   10800, 21600, 43200, 86400];
+function durTicks(max) {
+  const step = DUR_STEPS.find(st => max / st <= 5) || 86400;
+  const ticks = [];
+  for (let v = 0; v <= max + 1e-9; v += step) ticks.push(v);
+  return { ticks, max: Math.max(max, step), label: v => v === 0 ? "0" :
+           v < 60 ? v + "s" : v < 3600 ? (v / 60) + "m" : (v / 3600) + "h" };
+}
+function niceTicks(max, fmt) {
+  const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(st => raw <= st) || mag * 10;
+  const ticks = [];
+  for (let v = 0; v <= max + 1e-9; v += step) ticks.push(v);
+  if (ticks[ticks.length - 1] < max) ticks.push(ticks[ticks.length - 1] + step);
+  return { ticks, max: ticks[ticks.length - 1] || 1, label: fmt };
+}
+function timeLabel(t, size) {
+  const d = new Date(t * 1000);
+  return size >= 86400 ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function textWidth(text, size = 11) {
+  const c = textWidth.c || (textWidth.c = document.createElement("canvas").getContext("2d"));
+  c.font = `${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  return c.measureText(text).width;
+}
+function fitText(text, width, size = 11) {
+  if (textWidth(text, size) <= width) return text;
+  let lo = 0, hi = text.length;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; textWidth(text.slice(0, mid) + "…", size) <= width ? lo = mid : hi = mid - 1; }
+  return text.slice(0, lo) + "…";
+}
+// Bar with a 4px rounded data-end (right), square at the baseline (left).
+function barPath(x, y, w, ht, r = 4) {
+  if (w <= 0) return "";
+  r = Math.min(r, w, ht / 2);
+  return `M${x},${y}h${w - r}a${r},${r} 0 0 1 ${r},${r}v${ht - 2 * r}a${r},${r} 0 0 1 ${-r},${r}h${-(w - r)}z`;
+}
+// Column with a rounded top, square at the baseline.
+function colPath(x, y, w, ht, r = 4) {
+  if (ht <= 0) return "";
+  r = Math.min(r, ht, w / 2);
+  return `M${x},${y + ht}v${-(ht - r)}a${r},${r} 0 0 1 ${r},${-r}h${w - 2 * r}a${r},${r} 0 0 1 ${r},${r}v${ht - r}z`;
+}
+
+// Ticks on round times (whole hours, local midnights), as many as fit; the date goes on a
+// second line under the hour where the day changes.
+function timeAxis(svg, xOf, from, to, size, plotW, y0) {
+  const DAY = 86400;
+  const steps = [3600, 3 * 3600, 6 * 3600, 12 * 3600, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 28 * DAY]
+    .filter(z => z >= Math.min(size, DAY));
+  const step = steps.find(z => (to - from) / z * 70 <= plotW) || 28 * DAY;
+  let t = bucketOf(from, step);
+  if (t < from) t += step;
+  let prevDay = null;
+  for (; t <= to; t += step) {
+    const d = new Date(t * 1000), key = d.toDateString();
+    const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const px = xOf(t);
+    s("line", { class: "axis", x1: px, x2: px, y1: y0, y2: y0 + 4 }, svg);
+    if (step >= DAY) {
+      s("text", { x: px, y: y0 + 16, "text-anchor": "middle", text: date }, svg);
+    } else {
+      s("text", { x: px, y: y0 + 16, "text-anchor": "middle",
+                  text: d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) }, svg);
+      if (key !== prevDay) s("text", { x: px, y: y0 + 29, "text-anchor": "middle", text: date }, svg);
+    }
+    prevDay = key;
+  }
+}
+
+// ---- tooltip ---------------------------------------------------------------------------
+const tip = document.getElementById("tip");
+function showTip(x, y, title, rows) {
+  tip.replaceChildren(h("div", { class: "title", text: title }));
+  for (const r of rows) {
+    const key = h("i", { class: "key" });
+    if (r.color) key.style.background = `var(${r.color})`; else key.style.visibility = "hidden";
+    tip.append(h("div", { class: "row" }, key, h("b", { text: r.value }), h("span", { text: r.label })));
+  }
+  tip.hidden = false;
+  const w = tip.offsetWidth, ht = tip.offsetHeight;
+  tip.style.left = Math.max(8, Math.min(x + 14, innerWidth - w - 8)) + "px";
+  tip.style.top = Math.max(8, y + ht + 20 > innerHeight ? y - ht - 12 : y + 14) + "px";
+}
+function hideTip() { tip.hidden = true; }
+function bindTip(node, title, rows, mark) {
+  node.setAttribute("tabindex", "0");
+  node.setAttribute("aria-label", title + ": " + rows.map(r => `${r.label} ${r.value}`).join(", "));
+  node.addEventListener("pointermove", e => { showTip(e.clientX, e.clientY, title, rows); mark && mark.classList.add("hover"); });
+  node.addEventListener("pointerleave", () => { hideTip(); mark && mark.classList.remove("hover"); });
+  node.addEventListener("focus", () => { const b = node.getBoundingClientRect(); showTip(b.right, b.top, title, rows); });
+  node.addEventListener("blur", hideTip);
+}
+
+// ---- colour follows the entity ---------------------------------------------------------
+// Runners keep one slot for the whole page (by job count over the whole period), so a
+// filter never repaints them. Past seven, they share the "Other" grey.
+const runnerJobs = new Array(D.runners.length).fill(0);
+for (let i = 0; i < N; i++) runnerJobs[J.r[i]]++;
+const runnerOrder = D.runners.map((_, i) => i).sort((a, b) => runnerJobs[b] - runnerJobs[a]);
+const runnerSlot = {};
+runnerOrder.forEach((r, i) => { runnerSlot[r] = i < 7 ? SLOTS[i] : OTHER; });
+const runnerHosted = {};
+for (let i = 0; i < N; i++) runnerHosted[J.r[i]] = J.h[i];
+
+// ---- filters ---------------------------------------------------------------------------
+const span = Math.max(D.generated - D.since, 3600);
+const F = { period: 0, wf: -1, gate: -1, cls: -1, runner: -1, split: "runner" };
+function seriesKey(i) { return F.split === "runner" ? J.r[i] : J.h[i]; }
+function seriesName(k) { return F.split === "runner" ? D.runners[k] : (k ? "provider-hosted" : "self-hosted"); }
+function seriesColor(k) { return F.split === "runner" ? runnerSlot[k] : (k ? "--s1" : "--s2"); }
+function slice() {
+  const from = F.period ? D.generated - F.period : -Infinity, out = [];
+  for (let i = 0; i < N; i++) {
+    if (J.t[i] < from || (F.wf >= 0 && J.w[i] !== F.wf) || (F.gate >= 0 && J.g[i] !== F.gate)
+        || (F.cls >= 0 && J.h[i] !== F.cls) || (F.runner >= 0 && J.r[i] !== F.runner)) continue;
+    out.push(i);
+  }
+  return out;
+}
+function byCount(names, col) {
+  const n = new Array(names.length).fill(0);
+  for (let i = 0; i < N; i++) n[col[i]]++;
+  return names.map((name, i) => [i, name, n[i]]).filter(x => x[2]).sort((a, b) => b[2] - a[2]);
+}
+function select(label, key, options, numeric = true) {
+  const sel = h("select", { "aria-label": label });
+  for (const [value, text] of options) sel.append(h("option", { value, text }));
+  sel.value = String(F[key]);
+  sel.addEventListener("change", () => { F[key] = numeric ? Number(sel.value) : sel.value; renderAll(); });
+  return h("label", {}, label, sel);
+}
+function buildFilters() {
+  const periods = [[0, `All (${Math.round(span / 86400) || "<1"} days)`]];
+  for (const [secs, text] of [[86400, "Last 24 hours"], [7 * 86400, "Last 7 days"], [30 * 86400, "Last 30 days"]])
+    if (secs < span) periods.push([secs, text]);
+  const box = document.getElementById("filters");
+  box.append(select("Period", "period", periods));
+  const wfs = byCount(D.workflows, J.w);
+  if (wfs.length > 1) box.append(select("Workflow", "wf", [[-1, "All workflows"], ...wfs.map(([i, n]) => [i, n])]));
+  box.append(select("Gate (job)", "gate", [[-1, "All gates"], ...byCount(D.gates, J.g).map(([i, n]) => [i, n])]));
+  box.append(select("Runner class", "cls", [[-1, "All"], [1, "Provider-hosted"], [0, "Self-hosted"]]));
+  box.append(select("Runner", "runner", [[-1, "All runners"], ...byCount(D.runners, J.r).map(([i, n]) => [i, n])]));
+  box.append(select("Split by", "split", [["runner", "Runner"], ["class", "Runner class"]], false));
+}
+
+// ---- card: title, legend, chart or its table -------------------------------------------
+const tableMode = new Set();
+function card(parent, id, opts) {
+  const box = h("figure", { class: "card", id: "card-" + id });
+  const toggle = h("button", { class: "toggle", type: "button", text: tableMode.has(id) ? "Chart" : "Table",
+                               "aria-pressed": tableMode.has(id) ? "true" : "false" });
+  toggle.addEventListener("click", () => { tableMode.has(id) ? tableMode.delete(id) : tableMode.add(id); renderAll(); });
+  const head = h("div", { class: "card-head" },
+    h("div", {}, h("h3", { text: opts.title }), opts.sub ? h("p", { class: "sub", text: opts.sub }) : null),
+    opts.table ? toggle : null);
+  box.append(head);
+  parent.append(box);
+  if (opts.empty) { box.append(h("div", { class: "empty", text: opts.empty })); return box; }
+  if (opts.table && tableMode.has(id)) { box.append(table(opts.table)); return box; }
+  if (opts.legend && opts.legend.length > 1) {
+    const lg = h("div", { class: "legend" });
+    for (const item of opts.legend) {
+      const sw = h("i", { class: item.line ? "line" : null });
+      sw.style.background = `var(${item.color})`;
+      lg.append(h("span", {}, sw, item.name));
+    }
+    box.append(lg);
+  }
+  const width = Math.max(box.clientWidth - 32, 240);
+  box.append(opts.chart(width));
+  return box;
+}
+function table({ head, rows, num, nowrap }) {
+  const t = h("table");
+  const tr = h("tr");
+  head.forEach((c, i) => tr.append(h("th", { class: num && num.includes(i) ? "num" : null, text: c })));
+  t.append(h("thead", {}, tr));
+  const body = h("tbody");
+  for (const r of rows) {
+    const row = h("tr");
+    r.forEach((c, i) => row.append(h("td", { class: num && num.includes(i) ? "num" : nowrap && nowrap.includes(i) ? "nowrap" : null, text: c })));
+    body.append(row);
+  }
+  t.append(body);
+  return h("div", { class: "table-wrap" }, t);
+}
+
+// ---- chart: horizontal bars, median + whisker to p90 -----------------------------------
+function rangeBars(width, rows, { fmt = dur, axis = durTicks } = {}) {
+  const BAR = 14, GAP = 2, PAD = 12;
+  const labelW = Math.min(200, Math.max(90, width * 0.28));
+  const valueW = 56, plotW = Math.max(width - labelW - valueW, 80);
+  const max = Math.max(...rows.flatMap(r => r.bars.map(b => b.p90 ?? b.med)), 1);
+  const ax = axis(max);
+  const x = v => labelW + (v / ax.max) * plotW;
+  let height = 0;
+  for (const r of rows) height += r.bars.length * (BAR + GAP) - GAP + PAD * 2;
+  const svg = s("svg", { width, height: height + 22, role: "img" });
+  for (const t of ax.ticks) {
+    s("line", { class: "grid", x1: x(t), x2: x(t), y1: 0, y2: height }, svg);
+    s("text", { x: x(t), y: height + 16, "text-anchor": "middle", text: ax.label(t) }, svg);
+  }
+  s("line", { class: "axis", x1: labelW, x2: labelW, y1: 0, y2: height }, svg);
+  let y = 0;
+  for (const r of rows) {
+    const rowH = r.bars.length * (BAR + GAP) - GAP;
+    const top = y + PAD;
+    const label = s("text", { x: labelW - 8, y: top + rowH / 2 + 4, "text-anchor": "end", class: "ink",
+                              text: fitText(r.label, labelW - 12) }, svg);
+    s("title", { text: r.label }, label);
+    r.bars.forEach((b, i) => {
+      const by = top + i * (BAR + GAP);
+      const end = x(b.med);
+      const mark = s("path", { class: "mark", d: barPath(labelW, by, Math.max(end - labelW, 2), BAR), color: b.color }, svg);
+      let tail = end;
+      if (b.p90 != null && b.p90 > b.med) {
+        tail = x(b.p90);
+        s("line", { x1: end, x2: tail, y1: by + BAR / 2, y2: by + BAR / 2, "stroke-width": 2,
+                    "stroke-linecap": "round", opacity: 0.55, "stroke-color": b.color }, svg);
+        s("line", { x1: tail, x2: tail, y1: by + 3, y2: by + BAR - 3, "stroke-width": 2,
+                    "stroke-linecap": "round", opacity: 0.55, "stroke-color": b.color }, svg);
+      }
+      if (b.label !== false)
+        s("text", { x: tail + 6, y: by + BAR / 2 + 4, class: "ink", text: fmt(b.med) }, svg);
+      const hit = s("rect", { class: "hit", x: 0, y: by - GAP, width, height: BAR + GAP * 2 }, svg);
+      bindTip(hit, b.title || r.label, b.tip, mark);
+    });
+    y += rowH + PAD * 2;
+  }
+  return svg;
+}
+
+// ---- chart: horizontal stacked bars ----------------------------------------------------
+function stackBars(width, rows, { fmt = dur, axis = durTicks, endLabel } = {}) {
+  const BAR = 14, ROW = 30;
+  const labelW = Math.min(200, Math.max(90, width * 0.28));
+  const valueW = 56, plotW = Math.max(width - labelW - valueW, 80);
+  const max = Math.max(...rows.map(r => r.segs.reduce((a, g) => a + g.value, 0)), 1);
+  const ax = axis(max);
+  const x = v => (v / ax.max) * plotW;
+  const height = rows.length * ROW;
+  const svg = s("svg", { width, height: height + 22, role: "img" });
+  for (const t of ax.ticks) {
+    s("line", { class: "grid", x1: labelW + x(t), x2: labelW + x(t), y1: 0, y2: height }, svg);
+    s("text", { x: labelW + x(t), y: height + 16, "text-anchor": "middle", text: ax.label(t) }, svg);
+  }
+  s("line", { class: "axis", x1: labelW, x2: labelW, y1: 0, y2: height }, svg);
+  rows.forEach((r, ri) => {
+    const by = ri * ROW + (ROW - BAR) / 2;
+    const label = s("text", { x: labelW - 8, y: by + BAR / 2 + 4, "text-anchor": "end", class: "ink",
+                              text: fitText(r.label, labelW - 12) }, svg);
+    s("title", { text: r.label }, label);
+    let cur = labelW;
+    const segs = r.segs.filter(g => g.value > 0);
+    segs.forEach((g, i) => {
+      const last = i === segs.length - 1;
+      const w = Math.max(x(g.value) - (last ? 0 : 2), 1);  // 2px surface gap between segments
+      const mark = s("path", { class: "mark", d: last ? barPath(cur, by, w, BAR) : `M${cur},${by}h${w}v${BAR}h${-w}z`,
+                               color: g.color }, svg);
+      const hit = s("rect", { class: "hit", x: cur, y: by - 6, width: Math.max(w, 6), height: BAR + 12 }, svg);
+      bindTip(hit, r.label, g.tip, mark);
+      cur += w + (last ? 0 : 2);
+    });
+    const total = r.segs.reduce((a, g) => a + g.value, 0);
+    s("text", { x: cur + 6, y: by + BAR / 2 + 4, class: "ink", text: endLabel ? endLabel(r) : fmt(total) }, svg);
+  });
+  return svg;
+}
+
+// ---- chart: line with a p90 band, crosshair ---------------------------------------------
+function trendChart(width, points, from, to, size) {
+  const H = 120, T = 10, L = 40, R = 52, B = 34;
+  const plotW = width - L - R;
+  const max = Math.max(...points.map(p => p.p90 ?? p.med), 1);
+  const ax = durTicks(max);
+  const xt = t => L + ((t - from) / (to - from)) * plotW;
+  const x = t => xt(t + size / 2);
+  const y = v => T + H - (v / ax.max) * H;
+  const svg = s("svg", { width, height: T + H + B, role: "img" });
+  for (const t of ax.ticks) {
+    s("line", { class: "grid", x1: L, x2: L + plotW, y1: y(t), y2: y(t) }, svg);
+    s("text", { x: L - 6, y: y(t) + 4, "text-anchor": "end", text: ax.label(t) }, svg);
+  }
+  s("line", { class: "axis", x1: L, x2: L + plotW, y1: T + H, y2: T + H }, svg);
+  timeAxis(svg, xt, from, to, size, plotW, T + H);
+  // runs of consecutive buckets: a missing bucket breaks the line
+  const runs = [];
+  points.forEach((p, i) => {
+    if (i && p.t - points[i - 1].t > size * 1.5) runs.push([]);
+    if (!runs.length) runs.push([]);
+    runs[runs.length - 1].push(p);
+  });
+  for (const run of runs) {
+    const band = run.map(p => `${x(p.t)},${y(p.p90)}`).concat(run.slice().reverse().map(p => `${x(p.t)},${y(p.med)}`));
+    s("polygon", { points: band.join(" "), fill: "var(--wash)" }, svg);
+    if (run.length > 1)
+      s("polyline", { points: run.map(p => `${x(p.t)},${y(p.med)}`).join(" "), fill: "none", "stroke-width": 2,
+                      "stroke-linejoin": "round", "stroke-linecap": "round", "stroke-color": "--s1" }, svg);
+    else
+      s("circle", { cx: x(run[0].t), cy: y(run[0].med), r: 3, color: "--s1" }, svg);
+  }
+  const last = points[points.length - 1];
+  s("circle", { cx: x(last.t), cy: y(last.med), r: 4, color: "--s1", stroke: "var(--surface-1)", "stroke-width": 2 }, svg);
+  s("text", { x: x(last.t) + 8, y: y(last.med) + 4, class: "ink", text: dur(last.med) }, svg);
+  // crosshair: snaps to the nearest bucket
+  const cross = s("line", { class: "axis", y1: T, y2: T + H, visibility: "hidden" }, svg);
+  const dot = s("circle", { r: 4, color: "--s1", stroke: "var(--surface-1)", "stroke-width": 2, visibility: "hidden" }, svg);
+  const hit = s("rect", { class: "hit", x: L, y: T, width: plotW, height: H }, svg);
+  const nearest = px => points.reduce((a, p) => Math.abs(x(p.t) - px) < Math.abs(x(a.t) - px) ? p : a);
+  const show = (p, cx, cy) => {
+    cross.setAttribute("x1", x(p.t)); cross.setAttribute("x2", x(p.t)); cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", x(p.t)); dot.setAttribute("cy", y(p.med)); dot.setAttribute("visibility", "visible");
+    showTip(cx, cy, timeLabel(p.t, size), [
+      { color: "--s1", value: dur(p.med), label: "median" },
+      { value: dur(p.p90), label: "p90" }, { value: count(p.n), label: "green jobs" }]);
+  };
+  hit.addEventListener("pointermove", e => {
+    const b = svg.getBoundingClientRect();
+    show(nearest(e.clientX - b.left), e.clientX, e.clientY);
+  });
+  hit.addEventListener("pointerleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+  hit.setAttribute("tabindex", "0");
+  hit.setAttribute("aria-label", `latest median ${dur(last.med)}, p90 ${dur(last.p90)}`);
+  return svg;
+}
+
+// ---- chart: stacked columns over time ---------------------------------------------------
+function stackColumns(width, buckets, from, to, size, series) {
+  const H = 160, T = 10, L = 40, R = 8, B = 34;
+  const plotW = width - L - R;
+  const n = Math.max(Math.round((to - from) / size), 1);
+  const slotW = plotW / n, colW = Math.max(Math.min(24, slotW - 2), 1);
+  const max = Math.max(...buckets.map(b => b.segs.reduce((a, g) => a + g.value, 0)), 1);
+  const ax = niceTicks(max / 3600, v => v + "h");
+  const y = v => T + H - (v / 3600 / ax.max) * H;
+  const svg = s("svg", { width, height: T + H + B, role: "img" });
+  for (const t of ax.ticks) {
+    const ty = T + H - t / ax.max * H;
+    s("line", { class: "grid", x1: L, x2: L + plotW, y1: ty, y2: ty }, svg);
+    s("text", { x: L - 6, y: ty + 4, "text-anchor": "end", text: ax.label(t) }, svg);
+  }
+  s("line", { class: "axis", x1: L, x2: L + plotW, y1: T + H, y2: T + H }, svg);
+  const xt = t => L + ((t - from) / (to - from)) * plotW;
+  timeAxis(svg, xt, from, to, size, plotW, T + H);
+  for (const b of buckets) {
+    const cx = xt(b.t) + (slotW - colW) / 2;
+    let base = T + H;
+    const segs = b.segs.filter(g => g.value > 0);
+    segs.forEach((g, i) => {
+      const top = i === segs.length - 1;
+      const ht = Math.max(T + H - y(g.value) - (top ? 0 : 2), 1);
+      const yy = base - ht;
+      const mark = s("path", { class: "mark", d: top ? colPath(cx, yy, colW, ht) : `M${cx},${yy}h${colW}v${ht}h${-colW}z`, color: g.color }, svg);
+      base = yy - (top ? 0 : 2);
+      const hit = s("rect", { class: "hit", x: cx - 2, y: yy, width: colW + 4, height: Math.max(ht, 6) }, svg);
+      bindTip(hit, timeLabel(b.t, size), [{ color: g.color, value: hours(g.value), label: g.name },
+        { value: hours(b.segs.reduce((a, x) => a + x.value, 0)), label: "all runners" }], mark);
+    });
+  }
+  return svg;
+}
+
+// ---- time buckets ------------------------------------------------------------------------
+const TZ = -new Date().getTimezoneOffset() * 60;
+function bucketSize(len) {
+  return [3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 7 * 86400].find(z => len / z <= 45) || 7 * 86400;
+}
+function bucketOf(t, size) { return Math.floor((t + TZ) / size) * size - TZ; }
+
+// ---- sections ----------------------------------------------------------------------------
+function renderTiles(idx) {
+  const box = document.getElementById("tiles");
+  box.replaceChildren();
+  let ok = 0, bad = 0, infra = 0, busy = 0, billable = 0;
+  const queue = [];
+  for (const i of idx) {
+    if (J.o[i] === "s") ok++;
+    if (J.o[i] === "f") { bad++; if (J.k[i] === "i") infra++; }
+    if (J.h[i]) billable += Math.ceil(J.d[i] / 60); else busy += J.d[i];
+    if (J.q[i] != null) queue.push(J.q[i]);
+  }
+  const q = stats(queue);
+  const tile = (label, value, sub) => box.append(h("div", { class: "tile" },
+    h("div", { class: "label", text: label }), h("div", { class: "value", text: value }),
+    sub ? h("div", { class: "sub", text: sub }) : null));
+  tile("Jobs", count(idx.length), `${count(new Set(idx.map(i => J.g[i])).size)} gates · ${count(new Set(idx.map(i => J.r[i])).size)} runners`);
+  tile("Success rate", pct(ok + bad ? ok / (ok + bad) : null), `${count(bad)} failed, of ${count(ok + bad)} finished`);
+  tile("Infrastructure failures", count(infra), bad ? `${pct(infra / bad)} of the failures` : "no failures");
+  tile("Queue time", dur(q.med), `median · p90 ${dur(q.p90)}`);
+  tile("Self-hosted busy", hours(busy), "job time on your own runners");
+  tile("Provider minutes", count(billable), "rounded up per job, as billed");
+}
+
+function renderGates(idx) {
+  const box = document.getElementById("gates");
+  box.replaceChildren();
+  const groups = new Map();  // gate -> series -> durations
+  for (const i of idx) {
+    if (J.o[i] !== "s") continue;
+    const g = groups.get(J.g[i]) || new Map();
+    const k = seriesKey(i);
+    (g.get(k) || g.set(k, []).get(k)).push(J.d[i]);
+    groups.set(J.g[i], g);
+  }
+  const keys = new Set();
+  const rows = [...groups.entries()].map(([gate, bySeries]) => {
+    const all = stats([...bySeries.values()].flat());
+    const bars = [...bySeries.entries()].map(([k, v]) => {
+      keys.add(k);
+      const st = stats(v);
+      return { key: k, color: seriesColor(k), med: st.med, p90: st.p90, st, title: `${D.gates[gate]} · ${seriesName(k)}`,
+               tip: [{ color: seriesColor(k), value: dur(st.med), label: "median" }, { value: dur(st.p90), label: "p90" },
+                     { value: dur(st.mean), label: "mean" }, { value: count(st.n), label: "green jobs" }] };
+    }).sort((a, b) => b.st.n - a.st.n);
+    return { label: D.gates[gate], bars, med: all.med };
+  }).sort((a, b) => b.med - a.med);
+  const legend = [...keys].sort((a, b) => F.split === "runner" ? runnerOrder.indexOf(a) - runnerOrder.indexOf(b) : b - a)
+    .map(k => ({ name: seriesName(k), color: seriesColor(k) }));
+  card(box, "gates", {
+    title: F.split === "runner" ? "Median duration by gate and runner" : "Median duration by gate and runner class",
+    sub: "Gates ordered slowest first; within a gate, the runner with most jobs first.",
+    empty: rows.length ? null : "No green jobs in this slice.",
+    legend,
+    chart: w => rangeBars(w, rows),
+    table: { head: ["Gate", F.split === "runner" ? "Runner" : "Class", "Green jobs", "Median", "p90", "Mean"], num: [2, 3, 4, 5],
+             rows: rows.flatMap(r => r.bars.map(b => [r.label, seriesName(b.key), count(b.st.n), dur(b.st.med), dur(b.st.p90), dur(b.st.mean)])) },
+  });
+}
+
+function renderTrend(idx) {
+  const box = document.getElementById("trend");
+  box.replaceChildren();
+  const from = F.period ? D.generated - F.period : D.since, to = D.generated;
+  const size = bucketSize(to - from);
+  const byGate = new Map();
+  for (const i of idx) {
+    if (J.o[i] !== "s") continue;
+    const m = byGate.get(J.g[i]) || new Map();
+    const b = bucketOf(J.t[i], size);
+    (m.get(b) || m.set(b, []).get(b)).push(J.d[i]);
+    byGate.set(J.g[i], m);
+  }
+  const gates = [...byGate.entries()].map(([g, m]) => ({ g, n: [...m.values()].reduce((a, v) => a + v.length, 0), m }))
+    .sort((a, b) => b.n - a.n);
+  if (!gates.length) { box.append(h("div", { class: "empty", text: "No green jobs in this slice." })); return; }
+  const bucketText = size >= 86400 ? (size === 86400 ? "per day" : "per week") : `per ${size / 3600}h`;
+  for (const { g, m } of gates) {
+    const points = [...m.entries()].sort((a, b) => a[0] - b[0])
+      .map(([t, v]) => { const st = stats(v); return { t, med: st.med, p90: st.p90, n: st.n }; });
+    card(box, "trend-" + g, {
+      title: D.gates[g], sub: `median ${bucketText}, band to p90`,
+      chart: w => trendChart(w, points, bucketOf(from, size), to, size),
+      table: { head: ["From", "Green jobs", "Median", "p90"], num: [1, 2, 3],
+               rows: points.map(p => [timeLabel(p.t, size), count(p.n), dur(p.med), dur(p.p90)]) },
+    });
+  }
+}
+
+function renderRunners(idx) {
+  const qbox = document.getElementById("queue"), bbox = document.getElementById("busy");
+  qbox.replaceChildren(); bbox.replaceChildren();
+  const queues = new Map();
+  for (const i of idx) if (J.q[i] != null) (queues.get(J.r[i]) || queues.set(J.r[i], []).get(J.r[i])).push(J.q[i]);
+  const rows = [...queues.entries()].map(([r, v]) => {
+    const st = stats(v);
+    return { label: D.runners[r], r, st, bars: [{ color: runnerSlot[r], med: st.med, p90: st.p90, title: D.runners[r],
+      tip: [{ color: runnerSlot[r], value: dur(st.med), label: "median wait" }, { value: dur(st.p90), label: "p90" },
+            { value: count(st.n), label: "jobs" }] }] };
+  }).sort((a, b) => b.st.p90 - a.st.p90).slice(0, 15);
+  card(qbox, "queue", {
+    title: "Queue time by runner", sub: "From the job's creation to a runner picking it up. Longest p90 first.",
+    empty: rows.length ? null : "No queue times in this slice.",
+    chart: w => rangeBars(w, rows),
+    table: { head: ["Runner", "Class", "Jobs", "Median wait", "p90 wait"], num: [2, 3, 4],
+             rows: rows.map(r => [r.label, runnerHosted[r.r] ? "provider" : "self-hosted", count(r.st.n), dur(r.st.med), dur(r.st.p90)]) },
+  });
+
+  const from = F.period ? D.generated - F.period : D.since, to = D.generated;
+  const size = bucketSize(to - from);
+  const buckets = new Map(), used = new Map();
+  for (const i of idx) {
+    const b = bucketOf(J.t[i], size), k = J.r[i];
+    const m = buckets.get(b) || buckets.set(b, new Map()).get(b);
+    m.set(k, (m.get(k) || 0) + J.d[i]);
+    used.set(k, (used.get(k) || 0) + J.d[i]);
+  }
+  // Runners past the seventh share "Other": one stacked segment, one legend entry.
+  const keyOf = r => runnerSlot[r] === OTHER ? -1 : r;
+  const nameOf = k => k === -1 ? "Other runners" : D.runners[k];
+  const colorOf = k => k === -1 ? OTHER : runnerSlot[k];
+  const order = [...new Set([...used.keys()].map(keyOf))].sort((a, b) => (a === -1) - (b === -1) || runnerOrder.indexOf(a) - runnerOrder.indexOf(b));
+  const data = [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([t, m]) => {
+    const merged = new Map();
+    for (const [r, v] of m) merged.set(keyOf(r), (merged.get(keyOf(r)) || 0) + v);
+    return { t, segs: order.map(k => ({ name: nameOf(k), color: colorOf(k), value: merged.get(k) || 0 })) };
+  });
+  card(bbox, "busy", {
+    title: "Busy time by runner", sub: `Job time ${size >= 86400 ? (size === 86400 ? "per day" : "per week") : "per " + size / 3600 + "h"}, by when the job started.`,
+    empty: data.length ? null : "No jobs in this slice.",
+    legend: order.map(k => ({ name: nameOf(k), color: colorOf(k) })),
+    chart: w => stackColumns(w, data, bucketOf(from, size), to, size),
+    table: { head: ["From", ...order.map(nameOf)], num: order.map((_, i) => i + 1),
+             rows: data.map(b => [timeLabel(b.t, size), ...b.segs.map(g => g.value ? hours(g.value) : "–")]) },
+  });
+}
+
+function renderFailures(idx) {
+  const fbox = document.getElementById("failures"), sbox = document.getElementById("failed-steps");
+  fbox.replaceChildren(); sbox.replaceChildren();
+  const gates = new Map(), steps = new Map();
+  for (const i of idx) {
+    if (J.o[i] !== "s" && J.o[i] !== "f") continue;
+    const g = gates.get(J.g[i]) || { done: 0, infra: 0, code: 0 };
+    g.done++;
+    if (J.o[i] === "f") {
+      J.k[i] === "i" ? g.infra++ : g.code++;
+      const key = [J.g[i], J.r[i], J.fs[i], J.k[i]].join("|");
+      const st = steps.get(key) || { g: J.g[i], r: J.r[i], step: J.fs[i], kind: J.k[i], n: 0, last: 0 };
+      st.n++; st.last = Math.max(st.last, J.t[i]);
+      steps.set(key, st);
+    }
+    gates.set(J.g[i], g);
+  }
+  const rows = [...gates.entries()].filter(([, g]) => g.infra + g.code).map(([gate, g]) => {
+    const rate = (g.infra + g.code) / g.done;
+    const tip = [{ value: pct(rate), label: "of finished jobs failed" }, { color: "--critical", value: count(g.code), label: "code failures" },
+                 { color: "--serious", value: count(g.infra), label: "infrastructure failures" }, { value: count(g.done), label: "finished jobs" }];
+    return { label: D.gates[gate], g, rate, segs: [{ value: g.code, color: "--critical", tip }, { value: g.infra, color: "--serious", tip }] };
+  }).sort((a, b) => (b.g.infra + b.g.code) - (a.g.infra + a.g.code));
+  card(fbox, "failures", {
+    title: "Failures by gate", sub: "Failed jobs; the number at the end is the failure rate.",
+    empty: rows.length ? null : "No failures in this slice.",
+    legend: [{ name: "✗ code", color: "--critical" }, { name: "⚠ infrastructure", color: "--serious" }],
+    chart: w => stackBars(w, rows, { axis: m => niceTicks(m, v => count(v)), endLabel: r => pct(r.rate) }),
+    table: { head: ["Gate", "Finished", "Code failures", "Infra failures", "Failure rate"], num: [1, 2, 3, 4],
+             rows: rows.map(r => [r.label, count(r.g.done), count(r.g.code), count(r.g.infra), pct(r.rate)]) },
+  });
+  const top = [...steps.values()].sort((a, b) => b.n - a.n).slice(0, 12);
+  const box = h("figure", { class: "card" }, h("div", { class: "card-head" }, h("div", {},
+    h("h3", { text: "Steps that fail most" }), h("p", { class: "sub", text: "Failed jobs grouped by the step that failed." }))));
+  sbox.append(box);
+  if (!top.length) { box.append(h("div", { class: "empty", text: "No failures in this slice." })); return; }
+  const t = table({ head: ["Failures", "Step", "Gate", "Runner", "Kind", "Last"], num: [0], nowrap: [4, 5],
+    rows: top.map(x => [count(x.n), x.step >= 0 ? D.steps[x.step] : "(no step: runner lost?)", D.gates[x.g], D.runners[x.r],
+                        x.kind === "i" ? "⚠ infrastructure" : "✗ code", timeLabel(x.last, 3600)]) });
+  box.append(t);
+}
+
+function renderSteps(idx) {
+  const box = document.getElementById("steps");
+  box.replaceChildren();
+  const chosen = new Set(idx);
+  const byGate = new Map();  // gate -> series -> step -> [durations]; plus step positions
+  for (let k = 0; k < S.j.length; k++) {
+    const i = S.j[k];
+    if (!chosen.has(i)) continue;
+    const g = byGate.get(J.g[i]) || { series: new Map(), pos: new Map(), jobs: new Map() };
+    const sk = seriesKey(i);
+    const m = g.series.get(sk) || g.series.set(sk, new Map()).get(sk);
+    (m.get(S.s[k]) || m.set(S.s[k], []).get(S.s[k])).push(S.d[k]);
+    const p = g.pos.get(S.s[k]) || [0, 0];
+    g.pos.set(S.s[k], [p[0] + S.n[k], p[1] + 1]);
+    const js = g.jobs.get(sk) || g.jobs.set(sk, new Set()).get(sk);
+    js.add(i);
+    byGate.set(J.g[i], g);
+  }
+  if (!byGate.size) {
+    card(box, "steps-empty", { title: "Step breakdown", empty: "No step data for green jobs in this slice." });
+    return;
+  }
+  const gates = [...byGate.entries()].sort((a, b) => b[1].pos.size - a[1].pos.size);
+  for (const [gate, g] of gates) {
+    const order = [...g.pos.entries()].sort((a, b) => a[1][0] / a[1][1] - b[1][0] / b[1][1]).map(([st]) => st);
+    const medians = new Map();  // series -> step -> median
+    const weight = new Map();
+    for (const [sk, m] of g.series) {
+      const per = new Map();
+      for (const [st, v] of m) { const md = stats(v).med; per.set(st, md); weight.set(st, Math.max(weight.get(st) || 0, md)); }
+      medians.set(sk, per);
+    }
+    // the seven heaviest steps get colours, in the order they run; the rest is "Other steps"
+    const heavy = new Set([...weight.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([st]) => st));
+    const colored = order.filter(st => heavy.has(st));
+    const slot = new Map(colored.map((st, i) => [st, SLOTS[i]]));
+    const rows = [...g.series.keys()].sort((a, b) => g.jobs.get(b).size - g.jobs.get(a).size).map(sk => {
+      const per = medians.get(sk);
+      const total = [...per.values()].reduce((a, b) => a + b, 0);
+      const segs = colored.map(st => {
+        const v = per.get(st) || 0;
+        return { value: v, color: slot.get(st), tip: [{ color: slot.get(st), value: dur(v), label: D.steps[st] },
+                 { value: pct(total ? v / total : null), label: "of the job" }] };
+      });
+      const rest = [...per.entries()].filter(([st]) => !heavy.has(st)).reduce((a, [, v]) => a + v, 0);
+      if (rest > 0) segs.push({ value: rest, color: OTHER, tip: [{ color: OTHER, value: dur(rest), label: "other steps" },
+                               { value: pct(total ? rest / total : null), label: "of the job" }] });
+      return { label: seriesName(sk), segs, n: g.jobs.get(sk).size };
+    });
+    const legend = colored.map(st => ({ name: D.steps[st], color: slot.get(st) }));
+    if (order.length > colored.length) legend.push({ name: "Other steps", color: OTHER });
+    card(box, "steps-" + gate, {
+      title: `Step breakdown · ${D.gates[gate]}`,
+      sub: `Median of each step, in the order they run, per ${F.split === "runner" ? "runner" : "runner class"}. From the latest ${D.step_sample} green jobs of each runner at most.`,
+      legend,
+      chart: w => stackBars(w, rows),
+      table: { head: ["Step", ...rows.map(r => `${r.label} (${r.n})`)], num: rows.map((_, i) => i + 1),
+               rows: order.map(st => [D.steps[st], ...[...g.series.keys()].sort((a, b) => g.jobs.get(b).size - g.jobs.get(a).size)
+                 .map(sk => { const v = medians.get(sk).get(st); return v == null ? "–" : dur(v); })]) },
+    });
+  }
+}
+
+function renderAll() {
+  hideTip();
+  const idx = slice();
+  renderTiles(idx);
+  renderGates(idx);
+  renderTrend(idx);
+  renderRunners(idx);
+  renderFailures(idx);
+  renderSteps(idx);
+}
+
+// ---- page ------------------------------------------------------------------------------
+document.getElementById("repo").textContent = D.repo;
+document.getElementById("meta").textContent =
+  `${count(N)} jobs since ${new Date(D.since * 1000).toLocaleDateString()} · generated ${new Date(D.generated * 1000).toLocaleString()}`;
+document.getElementById("footer").textContent =
+  "Generated by ci-pulse from its local history (metrics sync, or recorded by the panel). " +
+  "Durations: green jobs only. Medians and p90s are computed in this page from the jobs it carries.";
+const themeBtn = document.getElementById("theme");
+function isDark() {
+  const t = document.documentElement.dataset.theme;
+  return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+}
+function syncThemeLabel() { themeBtn.textContent = isDark() ? "Light" : "Dark"; }
+themeBtn.addEventListener("click", () => { document.documentElement.dataset.theme = isDark() ? "light" : "dark"; syncThemeLabel(); });
+syncThemeLabel();
+buildFilters();
+if (!N) {
+  document.querySelector("main").append(h("p", { class: "empty", text: "No finished jobs in the history for this period." }));
+}
+renderAll();
+let resizeTimer;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderAll, 150); });
+</script>
+</body>
+</html>
