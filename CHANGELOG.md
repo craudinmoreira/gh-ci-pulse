@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.6.0...v0.7.0) (2026-12-04)
+
+
+### Features
+
+* charts of the history in one HTML file (metrics html) ([#15](https://github.com/craudinmoreira/gh-ci-pulse/issues/15)) ([5022e87](https://github.com/craudinmoreira/gh-ci-pulse/commit/5022e87dcf92b9aa158df3180fffc3f5739c1816))
+
 ## [0.6.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.5.0...v0.6.0) (2026-12-04)
 
 
