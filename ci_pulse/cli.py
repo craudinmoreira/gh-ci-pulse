@@ -22,7 +22,9 @@ from .api import CliError, git_root, now_utc, parse_ts
 from .gitlab import PIPELINE_FILE
 from .model import build_run, group_runs, match_pull, merge_usage, runner_usage, select_runs
 from .profile import MIN_SAMPLES, Profile, calibrate
-from .render import Theme, auto_columns, default_theme, fmt_dur, render, runners_line
+from .render import (
+    DENSITIES, Theme, auto_columns, default_theme, fmt_dur, is_compact, render, runners_line,
+)
 from .tui import Terminal
 
 
@@ -83,6 +85,9 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--columns", type=_columns_arg, default=0, metavar="N|auto",
                    help="runs side by side in N columns (default: auto, by terminal width; "
                         "key l cycles it)")
+    w.add_argument("--density", choices=DENSITIES,
+                   help="layout: full, compact (narrow terminals) or auto, by width "
+                        "(default: the config's `density`, else auto)")
     w.set_defaults(func=cmd_watch)
 
     c = sub.add_parser("calibrate", parents=[common], help="recompute the historical profile")
@@ -297,8 +302,9 @@ def next_columns(columns: int) -> int:
 
 def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols: int,
           theme: Theme, status: str | None, gh=None, blocked: bool = False,
-          columns: int = 1) -> list[str]:
-    """`columns`: 0 = auto (by width), otherwise how many columns of runs."""
+          columns: int = 1, density: str = "full") -> list[str]:
+    """`columns`: 0 = auto (by width), otherwise how many columns of runs.
+    `density`: full, compact or auto (compact below a width)."""
     now = now_utc()
     me = snap.me
     multi = len(cfgs) > 1
@@ -320,31 +326,42 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
 
     scope = ("mine" if mine else "all") + (" · blocked" if blocked else "")
     names = ", ".join(c.label or c.workflow for c in cfgs)
-    header = (theme.paint(" ci-pulse ", "1;7") + " "
-              + theme.paint(f"{cfgs[0].repo} · {names}", "1") + "  "
-              + theme.paint(f"filter: {scope}", "36"))
+    compact = is_compact(density, cols)
+    if compact:  # what changes from moment to moment (the filter) before what does not
+        header = (theme.paint(" ci-pulse ", "1;7") + " "
+                  + theme.paint(cfgs[0].repo.rsplit("/", 1)[-1], "1") + " · "
+                  + theme.paint(scope, "36") + " · " + theme.paint(names, "38;5;250"))
+    else:
+        header = (theme.paint(" ci-pulse ", "1;7") + " "
+                  + theme.paint(f"{cfgs[0].repo} · {names}", "1") + "  "
+                  + theme.paint(f"filter: {scope}", "36"))
 
     bits = []
     n_columns = columns or auto_columns(cols)
-    if status is not None:
+    if status is not None and not compact:
         bits.append(f"{n_columns} column" + ("s" if n_columns > 1 else "")
                     + (" (auto)" if not columns else ""))
     if snap.fetched_at:
-        bits.append(f"updated {snap.fetched_at.astimezone().strftime('%H:%M:%S')}")
+        hour = snap.fetched_at.astimezone().strftime('%H:%M:%S')
+        bits.append(hour if compact else f"updated {hour}")
     if status:
         bits.append(status)
-    bits.append(_profile_status(cfgs, profiles, now))
+    bits.append(_profile_status(cfgs, profiles, now, compact))
     if gh and gh.calls:
         rate = f"{gh.rate_remaining}/{gh.rate_limit}" if gh.rate_remaining is not None else "?"
-        bits.append(f"API: {rate} left, {gh.not_modified}/{gh.calls} free (304)")
+        bits.append(f"API {rate}" if compact
+                    else f"API: {rate} left, {gh.not_modified}/{gh.calls} free (304)")
     if snap.recorded:
-        bits.append(f"history +{snap.recorded} runs")
-    if snap.error:
-        bits.append(theme.paint(f"error: {snap.error}", "31"))
-    footer = theme.paint(" · ".join(bits), "38;5;245")
+        bits.append(f"history +{snap.recorded}" + ("" if compact else " runs"))
+    if snap.error:  # compact: first, so it is not the part cut off
+        error = theme.paint(f"error: {snap.error}", "31")
+        bits = [error] + bits if compact else bits + [error]
+    footer = theme.paint(" · ".join(b for b in bits if b), "38;5;245")
     if status is not None:
-        footer += "\n" + theme.paint("[m] mine/all  [b] blocked  [r] refresh  [c] reload profile  "
-                                     "[l] columns  [↑↓ PgUp PgDn] scroll  [q] quit", "38;5;242")
+        keys = ("m mine/all  b blocked  r refresh  c profile  l cols  q quit" if compact else
+                "[m] mine/all  [b] blocked  [r] refresh  [c] reload profile  "
+                "[l] columns  [↑↓ PgUp PgDn] scroll  [q] quit")
+        footer += "\n" + theme.paint(keys, "38;5;242")
     if not snap.fetched_at and not snap.error:
         return [header, "", theme.paint("  loading…", "38;5;245"), "", footer]
 
@@ -354,18 +371,20 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
         part = runner_usage([r for j, r in snap.runs if j == i], snap.jobs, labels, cfg)
         usage = part if usage is None else merge_usage(usage, part)
     return render(groups, cols, scale, theme, header, footer, runners_line(usage, cols, theme),
-                  n_columns)
+                  n_columns, density)
 
 
-def _profile_status(cfgs, profiles, now) -> str:
+def _profile_status(cfgs, profiles, now, compact: bool = False) -> str:
     missing = [c.label or c.workflow for c, p in zip(cfgs, profiles) if p.empty]
     ages = [parse_ts(p.data.get("generated_at")) for p in profiles if not p.empty]
     parts = []
     if ages:
         oldest = min(a for a in ages if a)
-        parts.append(f"profile {fmt_dur((now - oldest).total_seconds())} old")
+        parts.append(f"profile {fmt_dur((now - oldest).total_seconds())}"
+                     + ("" if compact else " old"))
     if missing:
-        parts.append(f"no profile: {', '.join(missing)} (run `{prog()} calibrate`)")
+        parts.append(f"no profile: {', '.join(missing)}"
+                     + ("" if compact else f" (run `{prog()} calibrate`)"))
     return " · ".join(parts)
 
 
@@ -387,6 +406,7 @@ def cmd_watch(args) -> int:
     mine = not args.all
     blocked = args.blocked
     interval = args.interval or cfgs[0].interval_seconds
+    density = args.density or cfgs[0].density
     theme = Theme(color=False) if args.no_color else default_theme()
 
     store = open_store(cfgs)
@@ -396,7 +416,7 @@ def cmd_watch(args) -> int:
         if not sys.stdout.isatty():
             theme = Theme(color=False)
         print("\n".join(frame(cfgs, profiles, snap, mine, cols, theme, None, blocked=blocked,
-                               columns=args.columns)))
+                               columns=args.columns, density=density)))
         return 0
 
     poller = Poller(gh, cfgs, interval, store)
@@ -410,7 +430,7 @@ def cmd_watch(args) -> int:
                 status = f"next in {max(0, int(poller.next_at - time.monotonic()))}s"
             cols, rows = term.size()
             offset, page = term.draw(frame(cfgs, profiles, poller.snapshot, mine, cols, theme,
-                                           status, gh, blocked, columns), rows, offset)
+                                           status, gh, blocked, columns, density), rows, offset)
             # all keys typed since the last frame, then one redraw
             for key in term.read_keys(timeout=1.0):
                 if key in ("q", "Q", "\x03"):

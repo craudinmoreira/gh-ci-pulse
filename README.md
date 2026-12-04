@@ -75,6 +75,7 @@ gh ci-pulse --all                              # everyone's PRs
 gh ci-pulse --once --all                       # a single frame, no colour when not a TTY
 gh ci-pulse --all --blocked                    # only PRs that cannot be merged as they stand
 gh ci-pulse --all --columns 2                  # runs side by side (default: auto, by width)
+gh ci-pulse --density compact                  # the narrow-terminal layout (default: auto, by width)
 gh ci-pulse profile                            # show the calibrated profile
 gh ci-pulse metrics                            # history: runners, jobs, failures
 ```
@@ -88,6 +89,36 @@ quits. When the runs do not fit, the list scrolls between the fixed header and f
 On a wide terminal the runs go **side by side**: one column per ~100 cells (up to 4),
 each run whole in a column, a group's header repeated as `(cont.)` where it carries
 over. `l` cycles auto → 1 → 2 → 3 columns; `--columns N|auto` sets the start.
+
+On a **narrow** terminal (a column under 90 cells) the panel switches to a compact
+layout that keeps the same facts in fewer cells, rather than cutting the line's end:
+
+```
+ ci-pulse  app · all · CI, Deploy
+runners @github ×3
+
+● alice (2, 1 running)
+ ▶ CI #971 feat(reports): observed timeserie…  16m06s · ~54s
+    checks ██████░ ▶ Dialyzer +5m31s · ~1m00s
+    test   ████████▒▒░░ ▶ Cobertura (relatorio) · ~5m00s
+    boot   ████████ ✓ 6m34s
+    merge  ✓ @bob · 4 threads
+ ✗ CI #963 feat(plant3d): active temperature overlay  13m21s
+    checks @linux-note… ███ ✗ Auditoria de deps · 2m40s
+08:17:04 · next in 3s · profile 26h00m · API 4812/5000
+m mine/all  b blocked  r refresh  c profile  l cols  q quit
+```
+
+- The header drops the repo's owner and shows the filter before the workflow names.
+- Jobs on the provider's own runners leave out `@github`/`@gitlab` (the `runners`
+  line counts them); self-hosted runners and `⏳` stay.
+- A job's status keeps its times whole: the step's overrun (`+5m31s`) and the job ETA.
+  When space runs out, the step name is cut first, then the bar shrinks.
+- The `merge` line says the same in fewer words (`✓ @bob` for "approved by @bob").
+- The footer drops the column count and the 304 counts, and puts errors first.
+
+`density = "full"` (or `--density full`) keeps the wide layout at any width;
+`"compact"` forces the narrow one.
 
 `-R owner/repo` runs outside the project directory (the repo URL works too).
 
@@ -285,6 +316,7 @@ older format, with top-level `workflow` + `[[jobs]]`, is still accepted.
 | `hide_steps` | `["^Complete job$"]` | regexes of steps left out of the bar (and the ETA) |
 | `runner_strip` | `[]` | regexes stripped from runner names on screen (e.g. `"^my-project-"`) |
 | `merge_status` | `true` | PR conflicts and reviews under each run (see [Merge status](#merge-status)) |
+| `density` | `"auto"` | layout: `auto` (compact below 90 cells per column), `full` or `compact` |
 | `profile.runs` | `50` | green runs used for calibration |
 | `profile.path` | user cache | where to write/read the profile (only with a single workflow) |
 | `metrics.enabled` | `true` | the panel records finished runs in the history |
