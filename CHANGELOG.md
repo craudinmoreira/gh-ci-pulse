@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.7.0...v0.7.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* ignore left/right on action items in the settings overlay ([#18](https://github.com/craudinmoreira/gh-ci-pulse/issues/18)) ([1e8b7e0](https://github.com/craudinmoreira/gh-ci-pulse/commit/1e8b7e025a9d3cb3bc7868aa9a6953dc8b6892ab)), closes [#17](https://github.com/craudinmoreira/gh-ci-pulse/issues/17)
+
 ## [0.7.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.6.0...v0.7.0) (2026-12-04)
 
 
