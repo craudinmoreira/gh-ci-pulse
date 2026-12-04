@@ -142,7 +142,10 @@ class Overlay:
             self.message, self.error = error, True
 
     def _step(self, direction: int) -> None:
-        item, value = self.item, self.session.get(self.item.key)
+        item = self.item
+        if item.kind == ACTION:  # actions are not config attributes; only enter runs them
+            return
+        value = self.session.get(item.key)
         if item.kind == BOOL:
             self._set(item, not value)
         elif item.kind == CHOICE:

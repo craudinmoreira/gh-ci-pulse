@@ -276,6 +276,11 @@ class OverlayKeysTest(unittest.TestCase):
         self.keys("enter")
         self.assertTrue(self.get("blocked_only"))
 
+    def test_arrows_on_an_action_do_nothing_instead_of_crashing(self):
+        self.go("calibrate")
+        self.assertTrue(self.keys("right", "left", "l", "h"))
+        self.assertEqual(self.overlay.mode, "items")
+
     def test_numbers_step_with_a_floor_and_take_typed_values(self):
         self.go("interval_seconds")
         self.keys("left", "left", "left", "left", "left", "left", "left")
