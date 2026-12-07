@@ -20,7 +20,8 @@ from . import metrics as metrics_mod
 from . import paths, providers
 from .api import CliError, git_root, now_utc, parse_ts
 from .gitlab import PIPELINE_FILE
-from .model import build_run, group_runs, match_pull, merge_usage, runner_usage, select_runs
+from .model import (build_run, group_runs, match_pull, merge_usage, runner_usage, select_runs,
+                    strip_runner)
 from .config import MAX_COLUMNS, OVERRIDE_KEYS
 from .profile import MIN_SAMPLES, Profile, calibrate
 from .render import (
@@ -885,9 +886,7 @@ def cmd_metrics_report(args) -> int:
     strip = cfgs[0].runner_strip if cfgs else []
 
     def rname(name):
-        for pattern in strip:
-            name = re.sub(pattern, "", name)
-        return name
+        return strip_runner(name, strip) or name
 
     runners = metrics_mod.runner_report(store, repo, since)
     print("Runners")

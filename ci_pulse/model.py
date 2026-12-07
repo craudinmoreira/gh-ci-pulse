@@ -46,15 +46,27 @@ def hosted_name(job: dict) -> str:
     return "gitlab" if job.get("runner_group_name") == GITLAB_SHARED else "github"
 
 
+def strip_runner(name: str, patterns) -> str:
+    """Removes from `name` every span matched by any of `patterns`. Each regex runs
+    against the original name, so the order of the rules does not matter: with
+    `^acme-` and `^acme-linux-`, `acme-linux-01` becomes `01` (the longest match wins
+    where they overlap), instead of the second rule missing because the first one
+    already ate the prefix it anchors on."""
+    cut = [False] * len(name)
+    for pattern in patterns or []:
+        for m in re.finditer(pattern, name):
+            for i in range(m.start(), m.end()):
+                cut[i] = True
+    return "".join(c for c, gone in zip(name, cut) if not gone)
+
+
 def runner_display(job: dict, cfg) -> tuple[str | None, str | None]:
     """(runner that picked up the job, requested labels while waiting for a runner)."""
     name = job.get("runner_name")
     if name:
         if hosted(job):
             return hosted_name(job), None
-        for pattern in cfg.runner_strip:
-            name = re.sub(pattern, "", name)
-        return name or job["runner_name"], None
+        return strip_runner(name, cfg.runner_strip) or job["runner_name"], None
     if job.get("status") in ("queued", "waiting", "pending", "requested"):
         labels = [l for l in job.get("labels") or [] if l.lower() not in GENERIC_LABELS]
         return None, "·".join(labels) or "runner"
