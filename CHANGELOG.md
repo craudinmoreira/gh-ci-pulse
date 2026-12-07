@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.7.1...v0.8.0) (2026-12-07)
+
+
+### Features
+
+* **metrics html:** a colour per runner and legends that filter the charts ([#21](https://github.com/craudinmoreira/gh-ci-pulse/issues/21)) ([f1130dc](https://github.com/craudinmoreira/gh-ci-pulse/commit/f1130dcd7c24171b3db64350d6fee357a6cebbcf))
+
+
+### Bug Fixes
+
+* apply every runner_strip rule to the original runner name ([#20](https://github.com/craudinmoreira/gh-ci-pulse/issues/20)) ([a569a59](https://github.com/craudinmoreira/gh-ci-pulse/commit/a569a59c7519dde6e3abd74c254789d9cf3e0dab))
+
 ## [0.7.1](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.7.0...v0.7.1) (2026-12-04)
 
 
