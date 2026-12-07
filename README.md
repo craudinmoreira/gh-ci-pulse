@@ -355,6 +355,12 @@ By default it goes to `reports/<owner>__<repo>.html` in the user data folder.
   failure rate, the steps that fail most, and each gate's time split into its steps,
   per runner. The step split uses the latest 150 green jobs of each gate × runner.
 
+Each runner keeps one colour across the page, however many runners there are. Click the
+legend entries to compare: the first click shows only that series, the next ones add
+(or take out) others, and **Show all** clears the pick. Runner legends filter the whole
+page (the **Runner** dropdown shows "N selected"); the step and failure-kind legends
+filter only their own chart.
+
 Medians and p90s are computed in the page, from the jobs it carries. Every chart has a
 **Table** button with the same numbers, and the page follows the system's light or dark
 mode (the button at the top switches it). Runner names lose the `runner_strip` patterns

@@ -12,6 +12,8 @@
   --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10);
   --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
   --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; --other: #a3a3a3;
+  --s9: #0e9fc2; --s10: #8c5a3c; --s11: #b43fa3; --s12: #7f8f1a;
+  --s13: #2d4bb0; --s14: #a3283d; --s15: #0f7f7a; --s16: #c07a12;
   --serious: #f18a59; --critical: #dc3c3d; --good-text: #006c10;
   --wash: rgba(37,125,224,0.10);
 }
@@ -23,6 +25,8 @@
     --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
     --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
     --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --other: #6b6b6b;
+    --s9: #2bb8db; --s10: #b67e5c; --s11: #cf63bf; --s12: #a3b43a;
+    --s13: #6f86f0; --s14: #d0546a; --s15: #2fb3a9; --s16: #d99a3a;
     --good-text: #53c556; --wash: rgba(51,140,237,0.14);
   }
 }
@@ -33,6 +37,8 @@
   --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
   --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
   --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; --other: #6b6b6b;
+  --s9: #2bb8db; --s10: #b67e5c; --s11: #cf63bf; --s12: #a3b43a;
+  --s13: #6f86f0; --s14: #d0546a; --s15: #2fb3a9; --s16: #d99a3a;
   --good-text: #53c556; --wash: rgba(51,140,237,0.14);
 }
 * { box-sizing: border-box; }
@@ -74,7 +80,14 @@ button:hover, select:hover { border-color: var(--axis); }
 .card .toggle { font-size: 12px; padding: 2px 8px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 4px; font-size: 12px;
   color: var(--text-secondary); }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend span, .legend button { display: inline-flex; align-items: center; gap: 6px; }
+.legend button { font-size: 12px; color: inherit; background: none; border: 1px solid transparent;
+  border-radius: 4px; padding: 1px 4px; margin: 0 -4px; cursor: pointer; }
+.legend button:hover { border-color: var(--axis); }
+.legend button[aria-pressed="true"] { color: var(--text-primary); border-color: var(--axis); }
+.legend button.off { opacity: 0.4; }
+.legend button.off:hover { opacity: 0.75; }
+.legend button.reset { color: var(--text-secondary); text-decoration: underline; margin-left: 4px; }
 .legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 .legend i.line { height: 2px; width: 14px; border-radius: 1px; }
 svg { display: block; overflow: visible; }
@@ -145,8 +158,27 @@ footer { margin-top: 40px; color: var(--text-secondary); font-size: 12px; }
 const D = /*__DATA__*/null;
 const J = D.jobs, N = J.t.length, S = D.step_rows;
 const SVGNS = "http://www.w3.org/2000/svg";
-const SLOTS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"];
 const OTHER = "--other";
+// Colour slot i (0-based). The first 16 are tuned by hand in the CSS; past them the hue
+// walks the golden angle and the lightness alternates, so series never fall back to grey.
+const FIXED_SLOTS = 16;
+let generatedSlots = FIXED_SLOTS;
+function slotVar(i) {
+  if (i >= generatedSlots) {
+    const light = [], dark = [];
+    for (let k = generatedSlots; k <= i + 16; k++) {
+      const hue = Math.round((k * 137.508 + 25) % 360), alt = k % 3;
+      light.push(`--s${k + 1}: hsl(${hue} ${[70, 55, 80][alt]}% ${[42, 34, 50][alt]}%);`);
+      dark.push(`--s${k + 1}: hsl(${hue} ${[70, 55, 80][alt]}% ${[60, 70, 52][alt]}%);`);
+    }
+    const css = `:root { ${light.join(" ")} }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) { ${dark.join(" ")} } }
+:root[data-theme="dark"] { ${dark.join(" ")} }`;
+    document.head.append(h("style", { text: css }));
+    generatedSlots = i + 17;
+  }
+  return `--s${i + 1}`;
+}
 
 // ---- small helpers ---------------------------------------------------------------------
 function h(tag, attrs, ...children) {
@@ -288,26 +320,35 @@ function bindTip(node, title, rows, mark) {
 
 // ---- colour follows the entity ---------------------------------------------------------
 // Runners keep one slot for the whole page (by job count over the whole period), so a
-// filter never repaints them. Past seven, they share the "Other" grey.
+// filter never repaints them. Each one gets its own colour, however many there are.
 const runnerJobs = new Array(D.runners.length).fill(0);
 for (let i = 0; i < N; i++) runnerJobs[J.r[i]]++;
 const runnerOrder = D.runners.map((_, i) => i).sort((a, b) => runnerJobs[b] - runnerJobs[a]);
 const runnerSlot = {};
-runnerOrder.forEach((r, i) => { runnerSlot[r] = i < 7 ? SLOTS[i] : OTHER; });
+runnerOrder.forEach((r, i) => { runnerSlot[r] = slotVar(i); });
 const runnerHosted = {};
 for (let i = 0; i < N; i++) runnerHosted[J.r[i]] = J.h[i];
 
 // ---- filters ---------------------------------------------------------------------------
 const span = Math.max(D.generated - D.since, 3600);
-const F = { period: 0, wf: -1, gate: -1, cls: -1, runner: -1, split: "runner" };
+// runners / classes: the series picked in the dropdowns or by clicking a legend (empty: all).
+const F = { period: 0, wf: -1, gate: -1, runners: new Set(), classes: new Set(), split: "runner" };
+// Per-chart picks for legends that belong to one chart only (steps, failure kinds).
+const localPick = new Map();
+function pickOf(id) { return localPick.get(id) || localPick.set(id, new Set()).get(id); }
+function shown(set, key) { return !set.size || set.has(key); }
+function toggle(set, key) { set.has(key) ? set.delete(key) : set.add(key); }
+function seriesPick() { return F.split === "runner" ? F.runners : F.classes; }
 function seriesKey(i) { return F.split === "runner" ? J.r[i] : J.h[i]; }
 function seriesName(k) { return F.split === "runner" ? D.runners[k] : (k ? "provider-hosted" : "self-hosted"); }
 function seriesColor(k) { return F.split === "runner" ? runnerSlot[k] : (k ? "--s1" : "--s2"); }
-function slice() {
+// The jobs on screen. With `series = false`, ignores the runner/class picks: the legends
+// list every series of that wider slice, so the ones left out can be clicked back in.
+function slice(series = true) {
   const from = F.period ? D.generated - F.period : -Infinity, out = [];
   for (let i = 0; i < N; i++) {
-    if (J.t[i] < from || (F.wf >= 0 && J.w[i] !== F.wf) || (F.gate >= 0 && J.g[i] !== F.gate)
-        || (F.cls >= 0 && J.h[i] !== F.cls) || (F.runner >= 0 && J.r[i] !== F.runner)) continue;
+    if (J.t[i] < from || (F.wf >= 0 && J.w[i] !== F.wf) || (F.gate >= 0 && J.g[i] !== F.gate)) continue;
+    if (series && (!shown(F.classes, J.h[i]) || !shown(F.runners, J.r[i]))) continue;
     out.push(i);
   }
   return out;
@@ -324,17 +365,33 @@ function select(label, key, options, numeric = true) {
   sel.addEventListener("change", () => { F[key] = numeric ? Number(sel.value) : sel.value; renderAll(); });
   return h("label", {}, label, sel);
 }
+// A dropdown over a set of picks: "all", one value, or "N selected" (made by the legends).
+function selectSet(label, set, options, allText) {
+  const sel = h("select", { "aria-label": label });
+  sel.append(h("option", { value: "all", text: allText }));
+  if (set.size > 1) sel.append(h("option", { value: "many", text: `${set.size} selected` }));
+  for (const [value, text] of options) sel.append(h("option", { value, text }));
+  sel.value = set.size === 0 ? "all" : set.size > 1 ? "many" : String([...set][0]);
+  sel.addEventListener("change", () => {
+    if (sel.value === "many") return;
+    set.clear();
+    if (sel.value !== "all") set.add(Number(sel.value));
+    renderAll();
+  });
+  return h("label", {}, label, sel);
+}
 function buildFilters() {
   const periods = [[0, `All (${Math.round(span / 86400) || "<1"} days)`]];
   for (const [secs, text] of [[86400, "Last 24 hours"], [7 * 86400, "Last 7 days"], [30 * 86400, "Last 30 days"]])
     if (secs < span) periods.push([secs, text]);
   const box = document.getElementById("filters");
+  box.replaceChildren();
   box.append(select("Period", "period", periods));
   const wfs = byCount(D.workflows, J.w);
   if (wfs.length > 1) box.append(select("Workflow", "wf", [[-1, "All workflows"], ...wfs.map(([i, n]) => [i, n])]));
   box.append(select("Gate (job)", "gate", [[-1, "All gates"], ...byCount(D.gates, J.g).map(([i, n]) => [i, n])]));
-  box.append(select("Runner class", "cls", [[-1, "All"], [1, "Provider-hosted"], [0, "Self-hosted"]]));
-  box.append(select("Runner", "runner", [[-1, "All runners"], ...byCount(D.runners, J.r).map(([i, n]) => [i, n])]));
+  box.append(selectSet("Runner class", F.classes, [[1, "Provider-hosted"], [0, "Self-hosted"]], "All"));
+  box.append(selectSet("Runner", F.runners, byCount(D.runners, J.r).map(([i, n]) => [i, n]), "All runners"));
   box.append(select("Split by", "split", [["runner", "Runner"], ["class", "Runner class"]], false));
 }
 
@@ -350,20 +407,37 @@ function card(parent, id, opts) {
     opts.table ? toggle : null);
   box.append(head);
   parent.append(box);
+  // the legend stays up even when the picks empty the chart, so they can be undone there
+  if (opts.legend && opts.legend.length > 1) box.append(legend(opts.legend, opts.pick));
   if (opts.empty) { box.append(h("div", { class: "empty", text: opts.empty })); return box; }
   if (opts.table && tableMode.has(id)) { box.append(table(opts.table)); return box; }
-  if (opts.legend && opts.legend.length > 1) {
-    const lg = h("div", { class: "legend" });
-    for (const item of opts.legend) {
-      const sw = h("i", { class: item.line ? "line" : null });
-      sw.style.background = `var(${item.color})`;
-      lg.append(h("span", {}, sw, item.name));
-    }
-    box.append(lg);
-  }
   const width = Math.max(box.clientWidth - 32, 240);
   box.append(opts.chart(width));
   return box;
+}
+// With `pick` (a Set of keys, empty = all), each entry is a button: a click adds the series
+// to the comparison or takes it out; the ones left out are dimmed.
+function legend(items, pick) {
+  const lg = h("div", { class: "legend" });
+  for (const item of items) {
+    const sw = h("i", { class: item.line ? "line" : null });
+    sw.style.background = `var(${item.color})`;
+    if (!pick || item.key === undefined) { lg.append(h("span", {}, sw, item.name)); continue; }
+    const on = pick.has(item.key);
+    const b = h("button", { type: "button", class: shown(pick, item.key) ? null : "off",
+                            "aria-pressed": on ? "true" : "false",
+                            title: on ? "Click to take it out of the comparison"
+                                 : pick.size ? "Click to add it to the comparison" : "Click to show only this one" },
+                sw, item.name);
+    b.addEventListener("click", () => { toggle(pick, item.key); renderAll(); });
+    lg.append(b);
+  }
+  if (pick && pick.size) {
+    const all = h("button", { type: "button", class: "reset", text: "Show all" });
+    all.addEventListener("click", () => { pick.clear(); renderAll(); });
+    lg.append(all);
+  }
+  return lg;
 }
 function table({ head, rows, num, nowrap }) {
   const t = h("table");
@@ -549,7 +623,7 @@ function stackColumns(width, buckets, from, to, size, series) {
       base = yy - (top ? 0 : 2);
       const hit = s("rect", { class: "hit", x: cx - 2, y: yy, width: colW + 4, height: Math.max(ht, 6) }, svg);
       bindTip(hit, timeLabel(b.t, size), [{ color: g.color, value: hours(g.value), label: g.name },
-        { value: hours(b.segs.reduce((a, x) => a + x.value, 0)), label: "all runners" }], mark);
+        { value: hours(b.segs.reduce((a, x) => a + x.value, 0)), label: F.runners.size || F.classes.size ? "runners shown" : "all runners" }], mark);
     });
   }
   return svg;
@@ -586,7 +660,7 @@ function renderTiles(idx) {
   tile("Provider minutes", count(billable), "rounded up per job, as billed");
 }
 
-function renderGates(idx) {
+function renderGates(idx, base) {
   const box = document.getElementById("gates");
   box.replaceChildren();
   const groups = new Map();  // gate -> series -> durations
@@ -598,10 +672,10 @@ function renderGates(idx) {
     groups.set(J.g[i], g);
   }
   const keys = new Set();
+  for (const i of base) if (J.o[i] === "s") keys.add(seriesKey(i));
   const rows = [...groups.entries()].map(([gate, bySeries]) => {
     const all = stats([...bySeries.values()].flat());
     const bars = [...bySeries.entries()].map(([k, v]) => {
-      keys.add(k);
       const st = stats(v);
       return { key: k, color: seriesColor(k), med: st.med, p90: st.p90, st, title: `${D.gates[gate]} · ${seriesName(k)}`,
                tip: [{ color: seriesColor(k), value: dur(st.med), label: "median" }, { value: dur(st.p90), label: "p90" },
@@ -610,12 +684,12 @@ function renderGates(idx) {
     return { label: D.gates[gate], bars, med: all.med };
   }).sort((a, b) => b.med - a.med);
   const legend = [...keys].sort((a, b) => F.split === "runner" ? runnerOrder.indexOf(a) - runnerOrder.indexOf(b) : b - a)
-    .map(k => ({ name: seriesName(k), color: seriesColor(k) }));
+    .map(k => ({ key: k, name: seriesName(k), color: seriesColor(k) }));
   card(box, "gates", {
     title: F.split === "runner" ? "Median duration by gate and runner" : "Median duration by gate and runner class",
     sub: "Gates ordered slowest first; within a gate, the runner with most jobs first.",
     empty: rows.length ? null : "No green jobs in this slice.",
-    legend,
+    legend, pick: seriesPick(),
     chart: w => rangeBars(w, rows),
     table: { head: ["Gate", F.split === "runner" ? "Runner" : "Class", "Green jobs", "Median", "p90", "Mean"], num: [2, 3, 4, 5],
              rows: rows.flatMap(r => r.bars.map(b => [r.label, seriesName(b.key), count(b.st.n), dur(b.st.med), dur(b.st.p90), dur(b.st.mean)])) },
@@ -651,7 +725,7 @@ function renderTrend(idx) {
   }
 }
 
-function renderRunners(idx) {
+function renderRunners(idx, base) {
   const qbox = document.getElementById("queue"), bbox = document.getElementById("busy");
   qbox.replaceChildren(); bbox.replaceChildren();
   const queues = new Map();
@@ -672,27 +746,23 @@ function renderRunners(idx) {
 
   const from = F.period ? D.generated - F.period : D.since, to = D.generated;
   const size = bucketSize(to - from);
-  const buckets = new Map(), used = new Map();
+  const buckets = new Map(), used = new Set();
   for (const i of idx) {
     const b = bucketOf(J.t[i], size), k = J.r[i];
     const m = buckets.get(b) || buckets.set(b, new Map()).get(b);
     m.set(k, (m.get(k) || 0) + J.d[i]);
-    used.set(k, (used.get(k) || 0) + J.d[i]);
+    used.add(k);
   }
-  // Runners past the seventh share "Other": one stacked segment, one legend entry.
-  const keyOf = r => runnerSlot[r] === OTHER ? -1 : r;
-  const nameOf = k => k === -1 ? "Other runners" : D.runners[k];
-  const colorOf = k => k === -1 ? OTHER : runnerSlot[k];
-  const order = [...new Set([...used.keys()].map(keyOf))].sort((a, b) => (a === -1) - (b === -1) || runnerOrder.indexOf(a) - runnerOrder.indexOf(b));
-  const data = [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([t, m]) => {
-    const merged = new Map();
-    for (const [r, v] of m) merged.set(keyOf(r), (merged.get(keyOf(r)) || 0) + v);
-    return { t, segs: order.map(k => ({ name: nameOf(k), color: colorOf(k), value: merged.get(k) || 0 })) };
-  });
+  const byOrder = (a, b) => runnerOrder.indexOf(a) - runnerOrder.indexOf(b);
+  const order = [...used].sort(byOrder);
+  const listed = [...new Set(base.map(i => J.r[i]))].sort(byOrder);
+  const nameOf = k => D.runners[k], colorOf = k => runnerSlot[k];
+  const data = [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([t, m]) =>
+    ({ t, segs: order.map(k => ({ name: nameOf(k), color: colorOf(k), value: m.get(k) || 0 })) }));
   card(bbox, "busy", {
     title: "Busy time by runner", sub: `Job time ${size >= 86400 ? (size === 86400 ? "per day" : "per week") : "per " + size / 3600 + "h"}, by when the job started.`,
     empty: data.length ? null : "No jobs in this slice.",
-    legend: order.map(k => ({ name: nameOf(k), color: colorOf(k) })),
+    legend: listed.map(k => ({ key: k, name: nameOf(k), color: colorOf(k) })), pick: F.runners,
     chart: w => stackColumns(w, data, bucketOf(from, size), to, size),
     table: { head: ["From", ...order.map(nameOf)], num: order.map((_, i) => i + 1),
              rows: data.map(b => [timeLabel(b.t, size), ...b.segs.map(g => g.value ? hours(g.value) : "–")]) },
@@ -720,12 +790,15 @@ function renderFailures(idx) {
     const rate = (g.infra + g.code) / g.done;
     const tip = [{ value: pct(rate), label: "of finished jobs failed" }, { color: "--critical", value: count(g.code), label: "code failures" },
                  { color: "--serious", value: count(g.infra), label: "infrastructure failures" }, { value: count(g.done), label: "finished jobs" }];
-    return { label: D.gates[gate], g, rate, segs: [{ value: g.code, color: "--critical", tip }, { value: g.infra, color: "--serious", tip }] };
+    const kinds = pickOf("failures");
+    return { label: D.gates[gate], g, rate, segs: [{ value: shown(kinds, "c") ? g.code : 0, color: "--critical", tip },
+                                                   { value: shown(kinds, "i") ? g.infra : 0, color: "--serious", tip }] };
   }).sort((a, b) => (b.g.infra + b.g.code) - (a.g.infra + a.g.code));
   card(fbox, "failures", {
     title: "Failures by gate", sub: "Failed jobs; the number at the end is the failure rate.",
     empty: rows.length ? null : "No failures in this slice.",
-    legend: [{ name: "✗ code", color: "--critical" }, { name: "⚠ infrastructure", color: "--serious" }],
+    legend: [{ key: "c", name: "✗ code", color: "--critical" }, { key: "i", name: "⚠ infrastructure", color: "--serious" }],
+    pick: pickOf("failures"),
     chart: w => stackBars(w, rows, { axis: m => niceTicks(m, v => count(v)), endLabel: r => pct(r.rate) }),
     table: { head: ["Gate", "Finished", "Code failures", "Infra failures", "Failure rate"], num: [1, 2, 3, 4],
              rows: rows.map(r => [r.label, count(r.g.done), count(r.g.code), count(r.g.infra), pct(r.rate)]) },
@@ -773,29 +846,30 @@ function renderSteps(idx) {
       for (const [st, v] of m) { const md = stats(v).med; per.set(st, md); weight.set(st, Math.max(weight.get(st) || 0, md)); }
       medians.set(sk, per);
     }
-    // the seven heaviest steps get colours, in the order they run; the rest is "Other steps"
-    const heavy = new Set([...weight.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([st]) => st));
+    // the twelve heaviest steps get colours, in the order they run; the rest is "Other steps"
+    const heavy = new Set([...weight.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([st]) => st));
     const colored = order.filter(st => heavy.has(st));
-    const slot = new Map(colored.map((st, i) => [st, SLOTS[i]]));
+    const slot = new Map(colored.map((st, i) => [st, slotVar(i)]));
+    const pick = pickOf("steps-" + gate);
     const rows = [...g.series.keys()].sort((a, b) => g.jobs.get(b).size - g.jobs.get(a).size).map(sk => {
       const per = medians.get(sk);
       const total = [...per.values()].reduce((a, b) => a + b, 0);
-      const segs = colored.map(st => {
+      const segs = colored.filter(st => shown(pick, st)).map(st => {
         const v = per.get(st) || 0;
         return { value: v, color: slot.get(st), tip: [{ color: slot.get(st), value: dur(v), label: D.steps[st] },
                  { value: pct(total ? v / total : null), label: "of the job" }] };
       });
       const rest = [...per.entries()].filter(([st]) => !heavy.has(st)).reduce((a, [, v]) => a + v, 0);
-      if (rest > 0) segs.push({ value: rest, color: OTHER, tip: [{ color: OTHER, value: dur(rest), label: "other steps" },
+      if (rest > 0 && shown(pick, -1)) segs.push({ value: rest, color: OTHER, tip: [{ color: OTHER, value: dur(rest), label: "other steps" },
                                { value: pct(total ? rest / total : null), label: "of the job" }] });
       return { label: seriesName(sk), segs, n: g.jobs.get(sk).size };
     });
-    const legend = colored.map(st => ({ name: D.steps[st], color: slot.get(st) }));
-    if (order.length > colored.length) legend.push({ name: "Other steps", color: OTHER });
+    const legend = colored.map(st => ({ key: st, name: D.steps[st], color: slot.get(st) }));
+    if (order.length > colored.length) legend.push({ key: -1, name: "Other steps", color: OTHER });
     card(box, "steps-" + gate, {
       title: `Step breakdown · ${D.gates[gate]}`,
       sub: `Median of each step, in the order they run, per ${F.split === "runner" ? "runner" : "runner class"}. From the latest ${D.step_sample} green jobs of each runner at most.`,
-      legend,
+      legend, pick,
       chart: w => stackBars(w, rows),
       table: { head: ["Step", ...rows.map(r => `${r.label} (${r.n})`)], num: rows.map((_, i) => i + 1),
                rows: order.map(st => [D.steps[st], ...[...g.series.keys()].sort((a, b) => g.jobs.get(b).size - g.jobs.get(a).size)
@@ -806,11 +880,12 @@ function renderSteps(idx) {
 
 function renderAll() {
   hideTip();
-  const idx = slice();
+  buildFilters();
+  const idx = slice(), base = slice(false);
   renderTiles(idx);
-  renderGates(idx);
+  renderGates(idx, base);
   renderTrend(idx);
-  renderRunners(idx);
+  renderRunners(idx, base);
   renderFailures(idx);
   renderSteps(idx);
 }
@@ -830,7 +905,6 @@ function isDark() {
 function syncThemeLabel() { themeBtn.textContent = isDark() ? "Light" : "Dark"; }
 themeBtn.addEventListener("click", () => { document.documentElement.dataset.theme = isDark() ? "light" : "dark"; syncThemeLabel(); });
 syncThemeLabel();
-buildFilters();
 if (!N) {
   document.querySelector("main").append(h("p", { class: "empty", text: "No finished jobs in the history for this period." }));
 }
