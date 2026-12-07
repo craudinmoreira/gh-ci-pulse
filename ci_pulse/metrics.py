@@ -41,7 +41,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import paths
-from .api import now_utc, parse_ts
+from .api import RateLimited, now_utc, parse_ts
 from .model import hosted, hosted_name
 
 SCHEMA_VERSION = 1
@@ -385,6 +385,8 @@ def _retry(fn, attempts: int = 3):
     for i in range(attempts):
         try:
             return fn()
+        except RateLimited:  # trying again only gets the same answer
+            raise
         except Exception:  # noqa: BLE001 - API 502/timeout: try again
             if i == attempts - 1:
                 raise
@@ -414,6 +416,9 @@ def sync(gh, store: Store, repo: str, workflows: list[str] | None, days: int,
             return run, "deferred"
         try:
             return run, _retry(lambda: gh.run_jobs(repo, run["id"], filter="all"))
+        except RateLimited:  # quota spent: the rest waits for the next sync
+            stop.set()
+            return run, "deferred"
         except Exception:  # noqa: BLE001
             return run, None
 

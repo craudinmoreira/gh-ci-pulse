@@ -12,7 +12,7 @@ import json
 import os
 import subprocess
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 # Closed stdin: otherwise the CLI inherits the TUI's TTY, queries the terminal colour
 # (OSC 11, ~5 s wait) and may eat keys meant for the panel. Output is always UTF-8
@@ -30,6 +30,50 @@ class CliError(RuntimeError):
 
 
 GhError = CliError  # old name
+
+PROVIDER_NAMES = {"github": "GitHub", "gitlab": "GitLab"}
+
+
+class RateLimited(CliError):
+    """The provider refused the call because the token's quota is spent.
+
+    `until`: when the quota resets (None if the server did not say). Calls to the same
+    `resource` fail with this error, without reaching the API, until then.
+    """
+
+    def __init__(self, provider: str, resource: str, until: datetime | None) -> None:
+        self.provider, self.resource, self.until = provider, resource, until
+        name = PROVIDER_NAMES.get(provider, provider)
+        when = (f"; resets at {until.astimezone().strftime('%H:%M')}"
+                f" (in {minutes_left(until - now_utc())})" if until else "")
+        super().__init__(f"{name} API rate limit reached ({resource}){when}")
+
+
+def minutes_left(delta: timedelta) -> str:
+    minutes = max(1, -(-int(delta.total_seconds()) // 60))  # rounded up
+    return f"{minutes} min" if minutes < 60 else f"{minutes // 60}h{minutes % 60:02d}m"
+
+
+def is_rate_limit(status: int | None, head: str, message: str) -> bool:
+    """403/429 with the quota at zero, a Retry-After, or the provider saying so."""
+    if "rate limit" in message.lower():
+        return True
+    if status not in (403, 429):
+        return False
+    remaining = header(head, "x-ratelimit-remaining") or header(head, "ratelimit-remaining")
+    return remaining == "0" or header(head, "retry-after") is not None or status == 429
+
+
+def reset_time(head: str, now: datetime | None = None) -> datetime | None:
+    """Retry-After (seconds) wins; otherwise the epoch in X-RateLimit-Reset/RateLimit-Reset."""
+    now = now or now_utc()
+    retry = header(head, "retry-after")
+    if retry and retry.isdigit():
+        return now + timedelta(seconds=int(retry))
+    reset = header(head, "x-ratelimit-reset") or header(head, "ratelimit-reset")
+    if reset and reset.isdigit():
+        return max(now, datetime.fromtimestamp(int(reset), timezone.utc))
+    return None
 
 
 def parse_ts(value: str | None) -> datetime | None:
@@ -56,7 +100,13 @@ def run(args: list[str]) -> str:
         raise CliError(f"`{args[0]}` not found in PATH. Install it and log in "
                        f"(`{args[0]} auth login`).") from None
     if proc.returncode != 0:
-        raise CliError(f"{' '.join(args)}: {proc.stderr.strip()}")
+        # the reason first: the command line (a whole GraphQL query, say) can be long
+        # and the panel shows only the start of the message
+        reason = proc.stderr.strip() or "unknown error"
+        if is_rate_limit(None, "", reason):  # no headers here: the reset time is unknown
+            provider = {"gh": "github", "glab": "gitlab"}.get(args[0], args[0])
+            raise RateLimited(provider, "graphql" if "graphql" in args else "core", None)
+        raise CliError(f"{reason} (`{' '.join(args[:3])}`)")
     return proc.stdout.strip()
 
 
@@ -114,15 +164,37 @@ class CachedCli:
         self.rate_limit: int | None = None
         self.calls = 0          # requests made
         self.not_modified = 0   # of which came back 304 (free)
+        self.limited: dict[str, RateLimited] = {}  # resource -> while its quota is spent
         self._cache: dict[tuple, tuple[str, object]] = {}
         self._lock = threading.Lock()
 
     def command(self, path: str, params: dict) -> list[str]:
         raise NotImplementedError
 
+    @staticmethod
+    def resource(path: str) -> str:
+        """The quota a path spends (GitHub counts GraphQL apart from REST)."""
+        return "graphql" if path.strip("/") == "graphql" else "core"
+
+    def rate_limited(self) -> RateLimited | None:
+        """The spent quota that still blocks calls, if any (the REST one first)."""
+        now = now_utc()
+        with self._lock:
+            for name in list(self.limited):
+                until = self.limited[name].until
+                if until is None or until <= now:
+                    del self.limited[name]
+            return self.limited.get("core") or next(iter(self.limited.values()), None)
+
     def api(self, path: str, params: dict | None = None):
         key = (path, tuple(sorted((params or {}).items())))
         args = self.command(path, params or {})
+        resource = self.resource(path)
+        # Quota spent: calling again only gets another refusal (and GitHub may flag a
+        # client that keeps insisting), so the call fails here until the reset.
+        limited = self.rate_limited()
+        if limited and limited.resource == resource:
+            raise limited
         with self._lock:
             cached = self._cache.get(key) if self.conditional else None
         if cached:
@@ -136,14 +208,24 @@ class CachedCli:
         head, body = split_response(proc.stdout)
         status = status_code(head)
         with self._lock:
-            self._read_rate(head)
+            if resource == "core":  # the footer counts the REST quota
+                self._read_rate(head)
             self.calls += 1
             if status == 304 and cached:
                 self.not_modified += 1
                 return cached[1]
         if proc.returncode != 0:
             msg = proc.stderr.strip() or (head.splitlines()[0] if head else "unknown error")
-            raise CliError(f"{args[0]} api {path}: {msg}")
+            if is_rate_limit(status, head, msg):
+                # no reset given (a secondary limit without Retry-After): wait a minute
+                until = reset_time(head) or now_utc() + timedelta(seconds=60)
+                exc = RateLimited(self.provider, resource, until)
+                with self._lock:
+                    self.limited[resource] = exc
+                    if resource == "core":
+                        self.rate_remaining = 0
+                raise exc
+            raise CliError(f"{msg} ({args[0]} api {path})")
 
         data = json.loads(body) if body.strip() else None
         etag = header(head, "etag")
