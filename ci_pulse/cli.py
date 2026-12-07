@@ -18,7 +18,8 @@ from . import __version__, prog
 from . import config as config_mod
 from . import metrics as metrics_mod
 from . import paths, providers
-from .api import CliError, git_root, now_utc, parse_ts
+from .api import (PROVIDER_NAMES, CliError, RateLimited, git_root, minutes_left, now_utc,
+                  parse_ts)
 from .gitlab import PIPELINE_FILE
 from .model import (build_run, group_runs, match_pull, merge_usage, runner_usage, select_runs,
                     strip_runner)
@@ -194,6 +195,7 @@ class Snapshot:
     error: str | None = None
     me: str | None = None
     recorded: int = 0          # runs recorded in the history since the panel opened
+    limited: RateLimited | None = None  # API quota spent: the data stopped at fetched_at
 
 
 def fetch(gh, cfgs: list, snap: Snapshot) -> Snapshot:
@@ -271,6 +273,7 @@ class Poller(threading.Thread):
         self.snapshot = Snapshot()
         self.busy = True
         self.last_at = 0.0
+        self.resume_at = 0.0  # monotonic; API quota spent: no poll before this
         self.wake = threading.Event()
         self.cycle_done = threading.Event()  # signals end of cycle (tests)
 
@@ -283,6 +286,10 @@ class Poller(threading.Thread):
             try:
                 self.snapshot = fetch(self.gh, self.cfgs, self.snapshot)
                 self.snapshot = record(self.store, self.gh, self.cfgs, self.snapshot)
+            except RateLimited as exc:  # keeps the last data; polls again after the reset
+                self.snapshot = replace(self.snapshot, limited=exc, error=None)
+                if exc.until:
+                    self.resume_at = time.monotonic() + (exc.until - now_utc()).total_seconds()
             except CliError as exc:
                 self.snapshot = replace(self.snapshot, error=str(exc)[:120])
             except Exception as exc:  # noqa: BLE001 - the thread must not die silently
@@ -298,7 +305,8 @@ class Poller(threading.Thread):
 
     @property
     def next_at(self) -> float:
-        return self.last_at + self.cfgs[0].interval_seconds
+        # no point asking before the quota comes back
+        return max(self.last_at + self.cfgs[0].interval_seconds, self.resume_at)
 
 
 def _columns_arg(value: str) -> int:
@@ -351,6 +359,9 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
                   + theme.paint(f"{cfgs[0].repo} · {names}", "1") + "  "
                   + theme.paint(f"filter: {scope}", "36"))
 
+    if snap.limited:  # on its own line under the header: never cut off, never scrolled away
+        header += "\n" + theme.paint(rate_limit_notice(snap, now, compact), "1;30;43")
+
     bits = []
     n_columns = columns or auto_columns(cols)
     if status is not None and not compact:
@@ -377,7 +388,7 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
                 "[s] settings  [m] mine/all  [b] blocked  [r] refresh  [c] reload profile  "
                 "[l] columns  [↑↓ PgUp PgDn] scroll  [q] quit")
         footer += "\n" + theme.paint(keys, "38;5;242")
-    if not snap.fetched_at and not snap.error:
+    if not snap.fetched_at and not snap.error and not snap.limited:
         return [header, "", theme.paint("  loading…", "38;5;245"), "", footer]
 
     labels = {v.run_id: v.label for _, v in views}
@@ -387,6 +398,26 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
         usage = part if usage is None else merge_usage(usage, part)
     return render(groups, cols, scale, theme, header, footer, runners_line(usage, cols, theme),
                   n_columns, density)
+
+
+def rate_limit_notice(snap: Snapshot, now: datetime, compact: bool = False) -> str:
+    """What the panel says while the API quota is spent: the data is frozen, since when,
+    and when it comes back on its own."""
+    limited = snap.limited
+    name = PROVIDER_NAMES.get(limited.provider, limited.provider)
+    since = snap.fetched_at.astimezone().strftime("%H:%M") if snap.fetched_at else None
+    if limited.until and limited.until > now:
+        left = minutes_left(limited.until - now)
+        back = limited.until.astimezone().strftime("%H:%M")
+        resume = f"back {back} ({left})" if compact else f"polling resumes at {back} (in {left})"
+    else:
+        resume = "retrying" if compact else "retrying on the next poll"
+    if compact:
+        frozen = f"data from {since}" if since else "no data"
+        return f" ⚠ {name} API limit · {frozen} · {resume} "
+    frozen = (f"data frozen since {since} (timers are estimates)" if since
+              else "nothing loaded yet")
+    return f" ⚠ {name} API rate limit reached: {frozen} · {resume} "
 
 
 def _profile_status(cfgs, profiles, now, compact: bool = False) -> str:
@@ -459,6 +490,8 @@ def cmd_watch(args) -> int:
         while True:
             if poller.busy:
                 status = "polling…"
+            elif poller.snapshot.limited:
+                status = "paused"
             else:
                 status = f"next in {max(0, int(poller.next_at - time.monotonic()))}s"
             cols, rows = term.size()

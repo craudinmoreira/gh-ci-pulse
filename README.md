@@ -453,6 +453,14 @@ Ceiling on GitHub (with no 304s at all), at a 30 s interval: ~180/h idle, ~420/h
 3 runs in progress, ~1,300/h with 10. The limit is per user and shared with
 everything else that uses your `gh`.
 
+**When the quota runs out** (403/429 with the quota at zero, or a secondary limit),
+the panel keeps the last data it has and says so on a yellow line under the header:
+data frozen since when, and when polling resumes (the reset time the API gave, or
+one minute for a secondary limit without `Retry-After`). Until then it makes no API
+calls at all, `r` included, and the elapsed times of running jobs are estimates.
+Polling resumes by itself after the reset. `metrics sync` stops at the same point
+and leaves the remaining runs for the next sync.
+
 ## Development
 
 ```sh
