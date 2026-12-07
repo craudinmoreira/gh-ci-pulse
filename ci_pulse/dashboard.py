@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .api import parse_ts
+from .model import strip_runner
 
 STEP_SAMPLE = 150   # latest green jobs per gate × runner whose steps go in the page
 TEMPLATE = Path(__file__).with_name("dashboard.html")
@@ -69,9 +70,7 @@ def collect(store, repo: str, since: datetime, hide_steps: list[str] | None = No
     position = {}
 
     def runner(name: str) -> str:
-        for pattern in runner_strip or []:
-            name = re.sub(pattern, "", name)
-        return name or "?"
+        return strip_runner(name, runner_strip) or "?"
 
     for row in rows:
         t = _epoch(row["started_at"])

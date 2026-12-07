@@ -386,7 +386,7 @@ older format, with top-level `workflow` + `[[jobs]]`, is still accepted.
 | `interval_seconds` | `30` | seconds between API polls (top level) |
 | `default_step_seconds` | `10` | weight of a step with no history |
 | `hide_steps` | `["^Complete job$"]` | regexes of steps left out of the bar (and the ETA) |
-| `runner_strip` | `[]` | regexes stripped from runner names on screen (e.g. `"^my-project-"`) |
+| `runner_strip` | `[]` | regexes stripped from runner names on screen (e.g. `"^my-project-"`). Each one runs on the original name, so the order does not matter and overlapping prefixes like `"^ci-"` and `"^ci-linux-"` both apply |
 | `merge_status` | `true` | PR conflicts and reviews under each run (see [Merge status](#merge-status)) |
 | `density` | `"auto"` | layout: `auto` (compact below 90 cells per column), `full` or `compact` |
 | `filter` | `"mine"` | whose PRs the panel starts with: `mine` or `all` (`--all`/`--mine` win) |

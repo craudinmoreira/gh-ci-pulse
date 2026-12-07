@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ci_pulse import config as config_mod  # noqa: E402
-from ci_pulse.model import build_run, runner_display, runner_usage  # noqa: E402
+from ci_pulse.model import build_run, runner_display, runner_usage, strip_runner  # noqa: E402
 from ci_pulse.render import Theme, run_lines, runners_line  # noqa: E402
 from test_core import NOW, make_profile, ts  # noqa: E402
 
@@ -23,6 +23,22 @@ def job(name, status, runner=None, group=None, labels=("self-hosted", "Linux", "
     return {"name": name, "status": status, "conclusion": None if status != "completed" else "success",
             "runner_name": runner, "runner_group_name": group, "labels": list(labels),
             "started_at": ts(60), "completed_at": "0001-01-01T00:00:00Z", "steps": []}
+
+
+class StripRunnerTest(unittest.TestCase):
+    def test_overlapping_anchored_rules_work_in_any_order(self):
+        rules = ["^tupi-system-health-", "^tupi-system-health-linux-"]
+        for order in (rules, rules[::-1]):
+            self.assertEqual(strip_runner("tupi-system-health-linux-01", order), "01")
+            self.assertEqual(strip_runner("tupi-system-health-mac-02", order), "mac-02")
+
+    def test_each_rule_runs_on_the_original_name(self):
+        self.assertEqual(strip_runner("acme-linux-01-arm64", ["^acme-", "-arm64$"]), "linux-01")
+        self.assertEqual(strip_runner("acme-1", ["^acme-", "^1"]), "1")
+
+    def test_no_rules_keeps_the_name(self):
+        self.assertEqual(strip_runner("acme-1", []), "acme-1")
+        self.assertEqual(strip_runner("acme-1", None), "acme-1")
 
 
 class RunnerDisplayTest(unittest.TestCase):
