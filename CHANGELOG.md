@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.8.1...v0.9.0) (2026-12-08)
+
+
+### Features
+
+* **metrics html:** pick any date range and sort the bar charts ([#25](https://github.com/craudinmoreira/gh-ci-pulse/issues/25)) ([7d9e333](https://github.com/craudinmoreira/gh-ci-pulse/commit/7d9e3338ae8a249c67ce659e20869f9caa52adbd))
+
 ## [0.8.1](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.8.0...v0.8.1) (2026-12-07)
 
 
