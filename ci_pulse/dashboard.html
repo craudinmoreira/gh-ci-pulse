@@ -59,8 +59,19 @@ button:hover, select:hover { border-color: var(--axis); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin: 16px 0 8px;
   position: sticky; top: 0; z-index: 5; background: var(--page); padding: 10px 0;
   border-bottom: 1px solid var(--grid); }
-.filters label { display: flex; flex-direction: column; gap: 2px; font-size: 12px;
+.filters label, .filters .field { display: flex; flex-direction: column; gap: 2px; font-size: 12px;
   color: var(--text-secondary); }
+.field .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.pills { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--ring);
+  border-radius: 8px; background: var(--surface-1); }
+.pills button { font-size: 13px; border: 0; background: none; border-radius: 6px; padding: 3px 10px;
+  color: var(--text-secondary); white-space: nowrap; }
+.pills button:hover { color: var(--text-primary); background: var(--wash); }
+.pills button[aria-pressed="true"] { background: var(--s1); color: #fff; }
+input[type="date"] { font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--ring); border-radius: 6px; padding: 4px 6px; }
+input[type="date"]:hover { border-color: var(--axis); }
+.range-note { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;
   margin-top: 16px; }
 .tile { background: var(--surface-1); border: 1px solid var(--ring); border-radius: 10px;
@@ -77,7 +88,8 @@ button:hover, select:hover { border-color: var(--axis); }
 .card-head > div { flex: 1; min-width: 0; }
 .card h3 { font-size: 14px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .card .sub { color: var(--text-secondary); font-size: 12px; margin: 2px 0 0; }
-.card .toggle { font-size: 12px; padding: 2px 8px; }
+.card .tools { display: flex; gap: 6px; align-items: center; flex: none; }
+.card .toggle, .card .tools select { font-size: 12px; padding: 2px 8px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 4px; font-size: 12px;
   color: var(--text-secondary); }
 .legend span, .legend button { display: inline-flex; align-items: center; gap: 6px; }
@@ -331,8 +343,31 @@ for (let i = 0; i < N; i++) runnerHosted[J.r[i]] = J.h[i];
 
 // ---- filters ---------------------------------------------------------------------------
 const span = Math.max(D.generated - D.since, 3600);
+// period: 0 = everything the page carries, > 0 = the last N seconds, CUSTOM = from..to
+// (epoch seconds, picked in the date inputs, whole local days).
 // runners / classes: the series picked in the dropdowns or by clicking a legend (empty: all).
-const F = { period: 0, wf: -1, gate: -1, runners: new Set(), classes: new Set(), split: "runner" };
+const CUSTOM = -1;
+const F = { period: 0, from: D.since, to: D.generated, wf: -1, gate: -1,
+            runners: new Set(), classes: new Set(), split: "runner" };
+// The time window on screen, as [from, to] epoch seconds.
+function range() {
+  if (F.period === CUSTOM) return [F.from, F.to];
+  if (F.period > 0) return [D.generated - F.period, D.generated];
+  return [D.since, D.generated];
+}
+// `<input type="date">` values are local calendar days.
+function dayValue(t) {
+  const d = new Date(t * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function dayStart(value) {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(y, m - 1, d).getTime() / 1000;
+}
+function dayEnd(value) {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(y, m - 1, d + 1).getTime() / 1000 - 1;
+}
 // Per-chart picks for legends that belong to one chart only (steps, failure kinds).
 const localPick = new Map();
 function pickOf(id) { return localPick.get(id) || localPick.set(id, new Set()).get(id); }
@@ -345,9 +380,9 @@ function seriesColor(k) { return F.split === "runner" ? runnerSlot[k] : (k ? "--
 // The jobs on screen. With `series = false`, ignores the runner/class picks: the legends
 // list every series of that wider slice, so the ones left out can be clicked back in.
 function slice(series = true) {
-  const from = F.period ? D.generated - F.period : -Infinity, out = [];
+  const [from, to] = F.period ? range() : [-Infinity, Infinity], out = [];
   for (let i = 0; i < N; i++) {
-    if (J.t[i] < from || (F.wf >= 0 && J.w[i] !== F.wf) || (F.gate >= 0 && J.g[i] !== F.gate)) continue;
+    if (J.t[i] < from || J.t[i] > to || (F.wf >= 0 && J.w[i] !== F.wf) || (F.gate >= 0 && J.g[i] !== F.gate)) continue;
     if (series && (!shown(F.classes, J.h[i]) || !shown(F.runners, J.r[i]))) continue;
     out.push(i);
   }
@@ -359,7 +394,7 @@ function byCount(names, col) {
   return names.map((name, i) => [i, name, n[i]]).filter(x => x[2]).sort((a, b) => b[2] - a[2]);
 }
 function select(label, key, options, numeric = true) {
-  const sel = h("select", { "aria-label": label });
+  const sel = h("select", { "aria-label": label, "data-fid": "filter-" + key });
   for (const [value, text] of options) sel.append(h("option", { value, text }));
   sel.value = String(F[key]);
   sel.addEventListener("change", () => { F[key] = numeric ? Number(sel.value) : sel.value; renderAll(); });
@@ -367,7 +402,7 @@ function select(label, key, options, numeric = true) {
 }
 // A dropdown over a set of picks: "all", one value, or "N selected" (made by the legends).
 function selectSet(label, set, options, allText) {
-  const sel = h("select", { "aria-label": label });
+  const sel = h("select", { "aria-label": label, "data-fid": "filter-" + label });
   sel.append(h("option", { value: "all", text: allText }));
   if (set.size > 1) sel.append(h("option", { value: "many", text: `${set.size} selected` }));
   for (const [value, text] of options) sel.append(h("option", { value, text }));
@@ -380,13 +415,62 @@ function selectSet(label, set, options, allText) {
   });
   return h("label", {}, label, sel);
 }
+// Preset windows as pills; "Custom" adds a from/to day pair, bounded by what the page carries.
+let rangeNote = null;
+function periodControl() {
+  const days = Math.round(span / 86400);
+  const presets = [[0, days ? `All · ${days}d` : "All", "Everything in this file"]];
+  for (const [secs, text, title] of [[86400, "24h", "Last 24 hours"], [7 * 86400, "7d", "Last 7 days"],
+                                     [30 * 86400, "30d", "Last 30 days"]])
+    if (secs < span) presets.push([secs, text, title]);
+  presets.push([CUSTOM, "Custom", "Pick the first and last day"]);
+  const pills = h("div", { class: "pills", role: "group", "aria-label": "Period" });
+  for (const [value, text, title] of presets) {
+    const b = h("button", { type: "button", text, title, "data-fid": "period" + value,
+                            "aria-pressed": F.period === value ? "true" : "false" });
+    b.addEventListener("click", () => {
+      if (value === CUSTOM && F.period !== CUSTOM) [F.from, F.to] = range();  // start from the window on screen
+      F.period = value;
+      renderAll();
+    });
+    pills.append(b);
+  }
+  const row = h("div", { class: "row" }, pills);
+  if (F.period === CUSTOM) {
+    const min = dayValue(D.since), max = dayValue(D.generated);
+    const fromIn = h("input", { type: "date", "aria-label": "From (first day)", min, max, value: dayValue(F.from), "data-fid": "from" });
+    const toIn = h("input", { type: "date", "aria-label": "To (last day, included)", min, max, value: dayValue(F.to), "data-fid": "to" });
+    const apply = edited => {
+      if (!fromIn.value || !toIn.value) return;  // a date still being typed
+      // typed days are not held to min/max by the browser; ISO days compare as strings
+      for (const input of [fromIn, toIn])
+        input.value = input.value < min ? min : input.value > max ? max : input.value;
+      // a first day after the last one drags the other end along
+      if (fromIn.value > toIn.value) (edited === fromIn ? toIn : fromIn).value = edited.value;
+      F.from = Math.max(dayStart(fromIn.value), D.since);
+      F.to = Math.min(dayEnd(toIn.value), D.generated);
+      renderAll(false);  // keep the inputs: rebuilding them would drop the one being typed in
+    };
+    fromIn.addEventListener("change", () => apply(fromIn));
+    toIn.addEventListener("change", () => apply(toIn));
+    row.append(fromIn, h("span", { "aria-hidden": "true", text: "–" }), toIn);
+  }
+  rangeNote = h("span", { class: "range-note", "aria-live": "polite" });
+  row.append(rangeNote);
+  return h("div", { class: "field" }, h("span", { text: "Period" }), row);
+}
+function syncRangeNote(jobs) {
+  if (!rangeNote) return;
+  const [from, to] = range();
+  const opts = F.period === CUSTOM ? { month: "short", day: "numeric" }
+    : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
+  const fmt = t => new Date(t * 1000).toLocaleString(undefined, opts);
+  rangeNote.textContent = `${fmt(from)} – ${fmt(to)} · ${count(jobs)} jobs`;
+}
 function buildFilters() {
-  const periods = [[0, `All (${Math.round(span / 86400) || "<1"} days)`]];
-  for (const [secs, text] of [[86400, "Last 24 hours"], [7 * 86400, "Last 7 days"], [30 * 86400, "Last 30 days"]])
-    if (secs < span) periods.push([secs, text]);
   const box = document.getElementById("filters");
   box.replaceChildren();
-  box.append(select("Period", "period", periods));
+  box.append(periodControl());
   const wfs = byCount(D.workflows, J.w);
   if (wfs.length > 1) box.append(select("Workflow", "wf", [[-1, "All workflows"], ...wfs.map(([i, n]) => [i, n])]));
   box.append(select("Gate (job)", "gate", [[-1, "All gates"], ...byCount(D.gates, J.g).map(([i, n]) => [i, n])]));
@@ -397,14 +481,26 @@ function buildFilters() {
 
 // ---- card: title, legend, chart or its table -------------------------------------------
 const tableMode = new Set();
+// Bar order per chart (`sortKey`, shared by cards of one kind): the first option is the default.
+const sortBy = new Map();
+function sortOf(key, options) { return sortBy.get(key) || options[0][0]; }
+function sortLabel(key, options) { const v = sortOf(key, options); return options.find(o => o[0] === v)[1]; }
 function card(parent, id, opts) {
   const box = h("figure", { class: "card", id: "card-" + id });
   const toggle = h("button", { class: "toggle", type: "button", text: tableMode.has(id) ? "Chart" : "Table",
-                               "aria-pressed": tableMode.has(id) ? "true" : "false" });
+                               "aria-pressed": tableMode.has(id) ? "true" : "false", "data-fid": "table-" + id });
   toggle.addEventListener("click", () => { tableMode.has(id) ? tableMode.delete(id) : tableMode.add(id); renderAll(); });
+  let sorter = null;
+  if (opts.sort && !opts.empty) {
+    const key = opts.sortKey || id;
+    sorter = h("select", { "aria-label": "Sort " + opts.title, title: "Order of the bars", "data-fid": "sort-" + id });
+    for (const [value, text] of opts.sort) sorter.append(h("option", { value, text }));
+    sorter.value = sortOf(key, opts.sort);
+    sorter.addEventListener("change", () => { sortBy.set(key, sorter.value); renderAll(); });
+  }
   const head = h("div", { class: "card-head" },
     h("div", {}, h("h3", { text: opts.title }), opts.sub ? h("p", { class: "sub", text: opts.sub }) : null),
-    opts.table ? toggle : null);
+    sorter || opts.table ? h("div", { class: "tools" }, sorter, opts.table ? toggle : null) : null);
   box.append(head);
   parent.append(box);
   // the legend stays up even when the picks empty the chart, so they can be undone there
@@ -636,6 +732,35 @@ function bucketSize(len) {
 }
 function bucketOf(t, size) { return Math.floor((t + TZ) / size) * size - TZ; }
 
+// ---- bar order ---------------------------------------------------------------------------
+// Items carry `label` and `st` (from stats()). "jobs" and "name" also break ties.
+const DUR_SORTS = [["jobs", "Most jobs first"], ["med-asc", "Fastest median first"], ["med-desc", "Slowest median first"],
+                   ["p90-asc", "Fastest p90 first"], ["p90-desc", "Slowest p90 first"], ["name", "By name"]];
+const QUEUE_SORTS = [["p90-desc", "Longest p90 first"], ["p90-asc", "Shortest p90 first"], ["med-desc", "Longest median first"],
+                     ["med-asc", "Shortest median first"], ["jobs", "Most jobs first"], ["name", "By name"]];
+const FAIL_SORTS = [["count", "Most failures first"], ["rate-desc", "Highest failure rate first"],
+                    ["rate-asc", "Lowest failure rate first"], ["name", "By name"]];
+const STEP_SORTS = [["jobs", "Most jobs first"], ["total-asc", "Fastest first"], ["total-desc", "Slowest first"], ["name", "By name"]];
+const byName = (a, b) => a.label.localeCompare(b.label, undefined, { numeric: true });
+function rankBy(mode) {
+  if (mode === "name") return byName;
+  if (mode === "jobs") return (a, b) => b.st.n - a.st.n || byName(a, b);
+  const [m, dir] = mode.split("-"), sign = dir === "asc" ? 1 : -1;
+  return (a, b) => sign * (a.st[m] - b.st[m]) || b.st.n - a.st.n || byName(a, b);
+}
+// "#2 of 4 · +1m20s (+35%)" against the fastest median of the group.
+function vsFastest(bars) {
+  if (bars.length < 2) return;
+  const ranked = [...bars].sort((a, b) => a.med - b.med);
+  const best = ranked[0];
+  ranked.forEach((b, i) => {
+    b.rank = i + 1;
+    b.gap = b.med - best.med;
+    b.tip.push(i === 0 ? { value: `#1 of ${bars.length}`, label: "fastest median here" }
+      : { value: `#${i + 1} of ${bars.length}`, label: `+${dur(b.gap)} (+${pct(best.med ? b.gap / best.med : null)}) vs ${best.label}` });
+  });
+}
+
 // ---- sections ----------------------------------------------------------------------------
 function renderTiles(idx) {
   const box = document.getElementById("tiles");
@@ -673,33 +798,42 @@ function renderGates(idx, base) {
   }
   const keys = new Set();
   for (const i of base) if (J.o[i] === "s") keys.add(seriesKey(i));
+  const mode = sortOf("gates", DUR_SORTS), rank = rankBy(mode);
   const rows = [...groups.entries()].map(([gate, bySeries]) => {
     const all = stats([...bySeries.values()].flat());
     const bars = [...bySeries.entries()].map(([k, v]) => {
       const st = stats(v);
-      return { key: k, color: seriesColor(k), med: st.med, p90: st.p90, st, title: `${D.gates[gate]} · ${seriesName(k)}`,
+      return { key: k, label: seriesName(k), color: seriesColor(k), med: st.med, p90: st.p90, st,
+               title: `${D.gates[gate]} · ${seriesName(k)}`,
                tip: [{ color: seriesColor(k), value: dur(st.med), label: "median" }, { value: dur(st.p90), label: "p90" },
                      { value: dur(st.mean), label: "mean" }, { value: count(st.n), label: "green jobs" }] };
-    }).sort((a, b) => b.st.n - a.st.n);
-    return { label: D.gates[gate], bars, med: all.med };
-  }).sort((a, b) => b.med - a.med);
+    });
+    vsFastest(bars);
+    return { label: D.gates[gate], bars: bars.sort(rank), st: all };
+  // with the default order the slowest gates come first, as before
+  }).sort(mode === "jobs" ? (a, b) => b.st.med - a.st.med : rank);
   const legend = [...keys].sort((a, b) => F.split === "runner" ? runnerOrder.indexOf(a) - runnerOrder.indexOf(b) : b - a)
     .map(k => ({ key: k, name: seriesName(k), color: seriesColor(k) }));
+  const who = F.split === "runner" ? "runner" : "runner class";
   card(box, "gates", {
     title: F.split === "runner" ? "Median duration by gate and runner" : "Median duration by gate and runner class",
-    sub: "Gates ordered slowest first; within a gate, the runner with most jobs first.",
+    sub: mode === "jobs" ? `Gates ordered slowest first; within a gate, the ${who} with most jobs first.`
+      : `Gates, and the ${who}s within each gate: ${sortLabel("gates", DUR_SORTS).toLowerCase()}. Hover a bar for its rank in the gate.`,
     empty: rows.length ? null : "No green jobs in this slice.",
-    legend, pick: seriesPick(),
+    legend, pick: seriesPick(), sort: DUR_SORTS,
     chart: w => rangeBars(w, rows),
-    table: { head: ["Gate", F.split === "runner" ? "Runner" : "Class", "Green jobs", "Median", "p90", "Mean"], num: [2, 3, 4, 5],
-             rows: rows.flatMap(r => r.bars.map(b => [r.label, seriesName(b.key), count(b.st.n), dur(b.st.med), dur(b.st.p90), dur(b.st.mean)])) },
+    table: { head: ["Gate", F.split === "runner" ? "Runner" : "Class", "Green jobs", "Median", "p90", "Mean", "Rank", "vs fastest"],
+             num: [2, 3, 4, 5, 6, 7],
+             rows: rows.flatMap(r => r.bars.map(b => [r.label, seriesName(b.key), count(b.st.n), dur(b.st.med), dur(b.st.p90),
+                                                      dur(b.st.mean), b.rank ? `${b.rank}/${r.bars.length}` : "–",
+                                                      b.rank > 1 ? "+" + dur(b.gap) : "–"])) },
   });
 }
 
 function renderTrend(idx) {
   const box = document.getElementById("trend");
   box.replaceChildren();
-  const from = F.period ? D.generated - F.period : D.since, to = D.generated;
+  const [from, to] = range();
   const size = bucketSize(to - from);
   const byGate = new Map();
   for (const i of idx) {
@@ -730,21 +864,26 @@ function renderRunners(idx, base) {
   qbox.replaceChildren(); bbox.replaceChildren();
   const queues = new Map();
   for (const i of idx) if (J.q[i] != null) (queues.get(J.r[i]) || queues.set(J.r[i], []).get(J.r[i])).push(J.q[i]);
-  const rows = [...queues.entries()].map(([r, v]) => {
+  const SHOWN = 15;
+  const all = [...queues.entries()].map(([r, v]) => {
     const st = stats(v);
     return { label: D.runners[r], r, st, bars: [{ color: runnerSlot[r], med: st.med, p90: st.p90, title: D.runners[r],
       tip: [{ color: runnerSlot[r], value: dur(st.med), label: "median wait" }, { value: dur(st.p90), label: "p90" },
             { value: count(st.n), label: "jobs" }] }] };
-  }).sort((a, b) => b.st.p90 - a.st.p90).slice(0, 15);
+  }).sort(rankBy(sortOf("queue", QUEUE_SORTS)));
+  all.forEach((row, i) => row.bars[0].tip.push({ value: `#${i + 1} of ${all.length}`, label: "in this order" }));
+  const rows = all.slice(0, SHOWN);
   card(qbox, "queue", {
-    title: "Queue time by runner", sub: "From the job's creation to a runner picking it up. Longest p90 first.",
-    empty: rows.length ? null : "No queue times in this slice.",
+    title: "Queue time by runner",
+    sub: `From the job's creation to a runner picking it up. ${sortLabel("queue", QUEUE_SORTS)}` +
+         (all.length > SHOWN ? `; the first ${SHOWN} of ${all.length} runners.` : "."),
+    empty: rows.length ? null : "No queue times in this slice.", sort: QUEUE_SORTS,
     chart: w => rangeBars(w, rows),
     table: { head: ["Runner", "Class", "Jobs", "Median wait", "p90 wait"], num: [2, 3, 4],
              rows: rows.map(r => [r.label, runnerHosted[r.r] ? "provider" : "self-hosted", count(r.st.n), dur(r.st.med), dur(r.st.p90)]) },
   });
 
-  const from = F.period ? D.generated - F.period : D.since, to = D.generated;
+  const [from, to] = range();
   const size = bucketSize(to - from);
   const buckets = new Map(), used = new Set();
   for (const i of idx) {
@@ -793,10 +932,14 @@ function renderFailures(idx) {
     const kinds = pickOf("failures");
     return { label: D.gates[gate], g, rate, segs: [{ value: shown(kinds, "c") ? g.code : 0, color: "--critical", tip },
                                                    { value: shown(kinds, "i") ? g.infra : 0, color: "--serious", tip }] };
-  }).sort((a, b) => (b.g.infra + b.g.code) - (a.g.infra + a.g.code));
+  });
+  const fmode = sortOf("failures", FAIL_SORTS), failed = r => r.g.infra + r.g.code;
+  rows.sort(fmode === "name" ? byName
+    : fmode === "count" ? (a, b) => failed(b) - failed(a) || b.rate - a.rate || byName(a, b)
+    : (a, b) => (fmode === "rate-asc" ? a.rate - b.rate : b.rate - a.rate) || failed(b) - failed(a) || byName(a, b));
   card(fbox, "failures", {
-    title: "Failures by gate", sub: "Failed jobs; the number at the end is the failure rate.",
-    empty: rows.length ? null : "No failures in this slice.",
+    title: "Failures by gate", sub: `Failed jobs; the number at the end is the failure rate. ${sortLabel("failures", FAIL_SORTS)}.`,
+    empty: rows.length ? null : "No failures in this slice.", sort: FAIL_SORTS,
     legend: [{ key: "c", name: "✗ code", color: "--critical" }, { key: "i", name: "⚠ infrastructure", color: "--serious" }],
     pick: pickOf("failures"),
     chart: w => stackBars(w, rows, { axis: m => niceTicks(m, v => count(v)), endLabel: r => pct(r.rate) }),
@@ -851,7 +994,7 @@ function renderSteps(idx) {
     const colored = order.filter(st => heavy.has(st));
     const slot = new Map(colored.map((st, i) => [st, slotVar(i)]));
     const pick = pickOf("steps-" + gate);
-    const rows = [...g.series.keys()].sort((a, b) => g.jobs.get(b).size - g.jobs.get(a).size).map(sk => {
+    const rows = [...g.series.keys()].map(sk => {
       const per = medians.get(sk);
       const total = [...per.values()].reduce((a, b) => a + b, 0);
       const segs = colored.filter(st => shown(pick, st)).map(st => {
@@ -862,32 +1005,44 @@ function renderSteps(idx) {
       const rest = [...per.entries()].filter(([st]) => !heavy.has(st)).reduce((a, [, v]) => a + v, 0);
       if (rest > 0 && shown(pick, -1)) segs.push({ value: rest, color: OTHER, tip: [{ color: OTHER, value: dur(rest), label: "other steps" },
                                { value: pct(total ? rest / total : null), label: "of the job" }] });
-      return { label: seriesName(sk), segs, n: g.jobs.get(sk).size };
+      // ranked on the steps shown, so picking one step in the legend ranks the runners on it
+      return { sk, label: seriesName(sk), segs, n: g.jobs.get(sk).size, total: segs.reduce((a, x) => a + x.value, 0) };
     });
+    const smode = sortOf("steps", STEP_SORTS);
+    rows.sort(smode === "name" ? byName : smode === "jobs" ? (a, b) => b.n - a.n || byName(a, b)
+      : (a, b) => (smode === "total-asc" ? a.total - b.total : b.total - a.total) || byName(a, b));
     const legend = colored.map(st => ({ key: st, name: D.steps[st], color: slot.get(st) }));
     if (order.length > colored.length) legend.push({ key: -1, name: "Other steps", color: OTHER });
     card(box, "steps-" + gate, {
       title: `Step breakdown · ${D.gates[gate]}`,
       sub: `Median of each step, in the order they run, per ${F.split === "runner" ? "runner" : "runner class"}. From the latest ${D.step_sample} green jobs of each runner at most.`,
-      legend, pick,
+      legend, pick, sort: STEP_SORTS, sortKey: "steps",
       chart: w => stackBars(w, rows),
       table: { head: ["Step", ...rows.map(r => `${r.label} (${r.n})`)], num: rows.map((_, i) => i + 1),
-               rows: order.map(st => [D.steps[st], ...[...g.series.keys()].sort((a, b) => g.jobs.get(b).size - g.jobs.get(a).size)
-                 .map(sk => { const v = medians.get(sk).get(st); return v == null ? "–" : dur(v); })]) },
+               rows: order.map(st => [D.steps[st], ...rows
+                 .map(r => { const v = medians.get(r.sk).get(st); return v == null ? "–" : dur(v); })]) },
     });
   }
 }
 
-function renderAll() {
+// Redraws everything from F. Controls are rebuilt too, so the one that had the focus gets it
+// back (by its data-fid); `filters = false` keeps the filter row as is (date inputs).
+function renderAll(filters = true) {
   hideTip();
-  buildFilters();
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fid : null;
+  if (filters) buildFilters();
   const idx = slice(), base = slice(false);
+  syncRangeNote(idx.length);
   renderTiles(idx);
   renderGates(idx, base);
   renderTrend(idx);
   renderRunners(idx, base);
   renderFailures(idx);
   renderSteps(idx);
+  if (focused) {
+    const again = document.querySelector(`[data-fid="${CSS.escape(focused)}"]`);
+    if (again && again !== document.activeElement) again.focus();
+  }
 }
 
 // ---- page ------------------------------------------------------------------------------

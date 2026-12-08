@@ -344,6 +344,9 @@ By default it goes to `reports/<owner>__<repo>.html` in the user data folder.
 
 - **Filters** in one row on top (period, workflow, gate, runner class, runner, and
   whether to split by runner or by runner class) re-slice every chart and number below.
+  The period is a row of pills (everything in the file, last 24 hours, 7 days, 30 days)
+  plus **Custom**, which picks a first and last day (both included) within the file's
+  window: handy to compare the days before and after a pipeline change.
 - **Summary**: jobs, success rate, infrastructure failures, queue time, self-hosted busy
   time and provider minutes (rounded up per job, as billed).
 - **Gate duration**: median of each gate per runner, with a line out to the p90 (9 in
@@ -354,6 +357,13 @@ By default it goes to `reports/<owner>__<repo>.html` in the user data folder.
 - **Failures and steps**: failures per gate (code against infrastructure) with the
   failure rate, the steps that fail most, and each gate's time split into its steps,
   per runner. The step split uses the latest 150 green jobs of each gate × runner.
+
+Every bar chart has a **Sort** menu next to its **Table** button: fastest or slowest
+median (or p90) first, most jobs first, or by name; the table follows the same order.
+On the gate duration chart it ranks the runners inside each gate, and hovering a bar
+shows its place in the gate and how far it is behind the fastest runner (the table has
+the same as **Rank** and **vs fastest**). The step breakdown ranks runners on the steps
+shown, so picking one step in its legend ranks them on that step alone.
 
 Each runner keeps one colour across the page, however many runners there are. Click the
 legend entries to compare: the first click shows only that series, the next ones add
