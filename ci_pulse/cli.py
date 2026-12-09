@@ -24,7 +24,7 @@ from .gitlab import PIPELINE_FILE
 from .model import (build_run, group_runs, match_pull, merge_usage, runner_usage, select_runs,
                     strip_runner)
 from .config import MAX_COLUMNS, OVERRIDE_KEYS
-from .profile import MIN_SAMPLES, Profile, calibrate
+from .profile import MIN_SAMPLES, Profile, calibrate, history_profile
 from .render import (
     DENSITIES, Theme, auto_columns, default_theme, fmt_dur, is_compact, render, runners_line,
 )
@@ -95,7 +95,11 @@ def build_parser() -> argparse.ArgumentParser:
     w.set_defaults(func=cmd_watch)
 
     c = sub.add_parser("calibrate", parents=[common], help="recompute the historical profile")
-    c.add_argument("--runs", type=int, help="how many green runs to use")
+    c.add_argument("--runs", type=int, help="how many successful jobs to use (per job and runner class)")
+    c.add_argument("--source", choices=("auto", "history", "api"), default="auto",
+                   help="where the durations come from: the local history (metrics.sqlite, "
+                        "no API calls), the API, or auto: the history when it has enough "
+                        "jobs (default)")
     c.add_argument("--workflow", help="only this workflow (.yml file)")
     c.set_defaults(func=cmd_calibrate)
 
@@ -325,9 +329,10 @@ def next_columns(columns: int) -> int:
 
 def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols: int,
           theme: Theme, status: str | None, gh=None, blocked: bool = False,
-          columns: int = 1, density: str = "full") -> list[str]:
+          columns: int = 1, density: str = "full", stale: set | None = None) -> list[str]:
     """`columns`: 0 = auto (by width), otherwise how many columns of runs.
-    `density`: full, compact or auto (compact below a width)."""
+    `density`: full, compact or auto (compact below a width). `stale`, when given,
+    receives the steps on screen the profile does not know."""
     now = now_utc()
     me = snap.me
     multi = len(cfgs) > 1
@@ -372,8 +377,10 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
         bits.append(hour if compact else f"updated {hour}")
     if status:
         bits.append(status)
-    stale = {name for i, v in views for j in v.bar_jobs for name in j.new_steps}
-    bits.append(_profile_status(cfgs, profiles, now, compact, len(stale),
+    new_steps = {name for i, v in views for j in v.bar_jobs for name in j.new_steps}
+    if stale is not None:
+        stale.update(new_steps)
+    bits.append(_profile_status(cfgs, profiles, now, compact, len(new_steps),
                                 interactive=status is not None))
     if gh and gh.calls:
         rate = f"{gh.rate_remaining}/{gh.rate_limit}" if gh.rate_remaining is not None else "?"
@@ -469,10 +476,11 @@ def apply_args(cfgs: list, args) -> None:
             cfg.interval_seconds = max(1, args.interval)
 
 
-def watch_frame(cfgs, profiles, snap, cols, theme, status, gh=None) -> list[str]:
+def watch_frame(cfgs, profiles, snap, cols, theme, status, gh=None,
+                stale: set | None = None) -> list[str]:
     cfg = cfgs[0]
     return frame(cfgs, profiles, snap, cfg.filter == "mine", cols, theme, status, gh,
-                 cfg.blocked_only, cfg.columns, cfg.density)
+                 cfg.blocked_only, cfg.columns, cfg.density, stale)
 
 
 def cmd_watch(args) -> int:
@@ -510,8 +518,10 @@ def cmd_watch(args) -> int:
             cols, rows = term.size()
             session.width = cols
             box = overlay.lines(cols, rows, theme) if overlay else None
+            stale: set = set()
             offset, page = term.draw(watch_frame(cfgs, session.profiles, poller.snapshot, cols,
-                                                 theme, status, gh), rows, offset, box)
+                                                 theme, status, gh, stale), rows, offset, box)
+            session.auto_calibrate(len(stale))
             # all keys typed since the last frame, then one redraw
             for key in term.read_keys(timeout=1.0):
                 if key == "\x03":
@@ -561,6 +571,7 @@ class WatchSession:
         self.status_at = 0.0          # monotonic time of the last calibration message
         self.calibrating = False
         self.mtimes = self._mtimes()
+        self.auto_at: float | None = None  # monotonic time of the last automatic calibration
 
     def get(self, key: str):
         return getattr(self.cfgs[0], key)
@@ -623,29 +634,47 @@ class WatchSession:
     def status(self, value: str | None) -> None:
         self._status, self.status_at = value, time.monotonic()
 
-    def calibrate(self) -> str | None:
+    def calibrate(self, source: str = "auto") -> str | None:
         if self.calibrating:
             return "already calibrating"
         self.calibrating = True
-        threading.Thread(target=self._calibrate, daemon=True).start()
+        threading.Thread(target=self._calibrate, args=(source,), daemon=True).start()
         return None
 
-    def _calibrate(self) -> None:
+    AUTO_EVERY = 600  # seconds between two automatic calibrations
+
+    def auto_calibrate(self, new_steps: int) -> bool:
+        """A step on screen is not in the profile: rebuild it from the local history (no
+        API calls), at most every AUTO_EVERY seconds. Without history, `c` is the way."""
+        now = time.monotonic()
+        if (not new_steps or self.calibrating or not self.cfgs[0].metrics_enabled
+                or (self.auto_at is not None and now - self.auto_at < self.AUTO_EVERY)):
+            return False
+        self.auto_at = now
+        self.calibrate(source="history")
+        return True
+
+    def _calibrate(self, source: str = "auto") -> None:
         try:
-            gh = self.ctx.client()
-            sampled = 0
+            sampled, sources = 0, set()
             for cfg in self.cfgs:
                 name = cfg.label or cfg.workflow
-                self.status = f"{name}: listing green runs…"
+                self.status = f"{name}: reading the history…"
 
                 def progress(i, n, name=name):
                     self.status = f"{name}: jobs of {i}/{n} runs"
 
-                data = calibrate(gh, cfg, cfg.profile_runs, progress)
+                def listing(name=name):
+                    self.status = f"{name}: listing green runs…"
+
+                data = build_profile_for(cfg, self.ctx, source, cfg.profile_runs, progress,
+                                         listing)
                 Profile(data).save(cfg.resolved_profile_path(self.ctx.root))
                 sampled += data["runs_sampled"]
+                sources.add(data.get("source", "api"))
             self.reload_profiles()
-            self.status = f"done: {sampled} runs, now in use"
+            where = " + ".join(sorted("the API" if s == "api" else "history" for s in sources))
+            self.status = f"done: {sampled} runs from {where}, now in use"
         except Exception as exc:  # noqa: BLE001 - shown in the overlay
             self.status = f"failed: {exc}"[:100]
         finally:
@@ -672,23 +701,45 @@ class WatchSession:
 # ---- calibrate / init / profile ---------------------------------------------------------
 
 
+def build_profile_for(cfg, ctx, source: str, runs: int, progress=None, listing=None) -> dict:
+    """`source`: `history` (the local SQLite history, no API calls), `api` (the last green
+    runs) or `auto` (the history when it has enough jobs, else the API)."""
+    if source != "api":
+        data = None
+        path = cfg.resolved_metrics_path()
+        if cfg.metrics_enabled and path.is_file():
+            store = metrics_mod.Store(path)
+            try:
+                samples = metrics_mod.profile_samples(store, cfg.repo, cfg.workflow)
+            finally:
+                store.close()
+            data = history_profile(samples, cfg, runs)
+        if data:
+            return data
+        if source == "history":
+            raise RuntimeError(f"not enough history for {cfg.workflow}")
+    if listing:
+        listing()
+    return calibrate(ctx.client(), cfg, runs, progress)
+
+
 def cmd_calibrate(args) -> int:
     cfgs, ctx = _load(args)
     root = ctx.root
-    gh = ctx.client()
 
     def progress(i, n):
         print(f"\r  jobs of {i}/{n} runs", end="", file=sys.stderr, flush=True)
 
     for cfg in cfgs:
         runs = args.runs or cfg.profile_runs
-        print(f"\n== {cfg.label or cfg.workflow} ({cfg.workflow}): up to {runs} green runs…",
-              file=sys.stderr)
-        data = calibrate(gh, cfg, runs, progress)
+        print(f"\n== {cfg.label or cfg.workflow} ({cfg.workflow}): last {runs} successful "
+              f"jobs ({args.source})…", file=sys.stderr)
+        data = build_profile_for(cfg, ctx, args.source, runs, progress)
         print(file=sys.stderr)
         path = cfg.resolved_profile_path(root)
         Profile(data).save(path)
-        print(f"Profile written to {path} ({data['runs_sampled']} runs).")
+        src = "the local history" if data.get("source") == "history" else "the API"
+        print(f"Profile written to {path} ({data['runs_sampled']} runs, from {src}).")
         _print_profile(Profile(data), cfg)
     return 0
 

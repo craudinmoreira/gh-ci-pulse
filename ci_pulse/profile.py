@@ -1,6 +1,11 @@
 """Historical profile: median/p75 of each step, per job and per runner class.
 
-The profile is a JSON file that `ci-pulse calibrate` can regenerate at any time.
+The profile is a JSON file that `ci-pulse calibrate` can regenerate at any time, from the
+API or from the local history (`metrics.sqlite`).
+
+There is no level per self-hosted runner: measured on a real history, the medians of
+each runner predicted worse than those of the class, since a runner's own run-to-run
+spread (load, caches) is larger than the gap between runners.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from .api import now_utc, parse_ts
 
 ANY_RUNNER = "*"
 MIN_SAMPLES = 3  # below this, the runner class falls back to the all-runners aggregate
+RECENT = 3  # a step not seen in the group's last RECENT jobs left the workflow
 
 
 def runner_class(job: dict) -> str:
@@ -68,25 +74,29 @@ class Profile:
     def empty(self) -> bool:
         return not self.data.get("jobs")
 
+    def _levels(self, job_name: str, rclass: str | None) -> list[JobStat]:
+        """The stats that apply, most specific first: the runner class, then every
+        runner. A class with too few samples is left out."""
+        by_runner = self.data.get("jobs", {}).get(job_name) or {}
+        out = []
+        for key, need in ((rclass, MIN_SAMPLES), (ANY_RUNNER, 0)):
+            raw = by_runner.get(key) if key else None
+            if raw and raw["n"] >= need:
+                out.append(JobStat(
+                    total_median=raw["total_median"],
+                    n=raw["n"],
+                    steps=[StepStat(s["name"], s["median"], s["p75"], s["n"])
+                           for s in raw["steps"]],
+                ))
+        return out
+
     def job(self, job_name: str, rclass: str | None) -> JobStat | None:
-        by_runner = self.data.get("jobs", {}).get(job_name)
-        if not by_runner:
-            return None
-        raw = by_runner.get(rclass) if rclass else None
-        if not raw or raw["n"] < MIN_SAMPLES:
-            raw = by_runner.get(ANY_RUNNER)
-        if not raw:
-            return None
-        return JobStat(
-            total_median=raw["total_median"],
-            n=raw["n"],
-            steps=[StepStat(s["name"], s["median"], s["p75"], s["n"]) for s in raw["steps"]],
-        )
+        levels = self._levels(job_name, rclass)
+        return levels[0] if levels else None
 
     def step_stat(self, job_name: str, rclass: str | None, step_name: str) -> StepStat | None:
-        for rc in (rclass, ANY_RUNNER):
-            stat = self.job(job_name, rc)
-            step = stat and stat.step(step_name)
+        for stat in self._levels(job_name, rclass):
+            step = stat.step(step_name)
             if step:
                 return step
         return None
@@ -103,12 +113,12 @@ class Profile:
         return max(totals, default=0.0)
 
 
-def build_profile(runs_jobs: list[tuple[dict, list[dict]]], meta: dict) -> dict:
-    """runs_jobs: [(run, jobs)] of green runs. Pure (testable without network)."""
-    durations: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
-    positions: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
-    totals: dict = defaultdict(lambda: defaultdict(list))
-
+def build_profile(runs_jobs: list[tuple[dict, list[dict]]], meta: dict,
+                  limit: int | None = None) -> dict:
+    """runs_jobs: [(run, jobs)]; only successful jobs and steps count. `limit`: keep the
+    most recent `limit` jobs of each group (job × runner class). Pure (testable without
+    network)."""
+    samples: dict = defaultdict(lambda: defaultdict(list))  # job -> key -> [sample]
     for _run, jobs in runs_jobs:
         for job in jobs:
             if job.get("conclusion") != "success":
@@ -116,42 +126,66 @@ def build_profile(runs_jobs: list[tuple[dict, list[dict]]], meta: dict) -> dict:
             start, end = parse_ts(job.get("started_at")), parse_ts(job.get("completed_at"))
             if not (start and end):
                 continue
-            rc = runner_class(job)
-            for key in (rc, ANY_RUNNER):
-                totals[job["name"]][key].append((end - start).total_seconds())
+            steps = []
             for step in job.get("steps") or []:
                 if step.get("conclusion") != "success":
                     continue
                 s0, s1 = parse_ts(step.get("started_at")), parse_ts(step.get("completed_at"))
-                if not (s0 and s1):
-                    continue
-                secs = max((s1 - s0).total_seconds(), 0.0)
-                for key in (rc, ANY_RUNNER):
-                    durations[job["name"]][key][step["name"]].append(secs)
-                    positions[job["name"]][key][step["name"]].append(step.get("number", 0))
+                if s0 and s1:
+                    steps.append((step["name"], max((s1 - s0).total_seconds(), 0.0),
+                                  step.get("number", 0)))
+            sample = (start, (end - start).total_seconds(), steps)
+            for key in (runner_class(job), ANY_RUNNER):
+                samples[job["name"]][key].append(sample)
 
     jobs_out: dict = {}
-    for job_name, by_runner in totals.items():
+    for job_name, by_key in samples.items():
         jobs_out[job_name] = {}
-        for rc, job_totals in by_runner.items():
-            steps = []
-            for step_name, values in durations[job_name][rc].items():
-                steps.append(
-                    {
-                        "name": step_name,
-                        "median": round(statistics.median(values), 1),
-                        "p75": round(_p75(values), 1),
-                        "n": len(values),
-                        "_pos": statistics.median(positions[job_name][rc][step_name]),
-                    }
-                )
-            steps.sort(key=lambda s: s.pop("_pos"))
-            jobs_out[job_name][rc] = {
-                "total_median": round(statistics.median(job_totals), 1),
-                "n": len(job_totals),
-                "steps": steps,
+        for key, group in by_key.items():
+            group.sort(key=lambda smp: smp[0], reverse=True)  # newest first
+            group = group[:limit] if limit else group
+            recent = {name for _, _, steps in group[:RECENT] for name, _, _ in steps}
+            durations, positions = defaultdict(list), defaultdict(list)
+            for _, _, steps in group:
+                for name, secs, number in steps:
+                    durations[name].append(secs)
+                    positions[name].append(number)
+            steps_out = [
+                {
+                    "name": name,
+                    "median": round(statistics.median(values), 1),
+                    "p75": round(_p75(values), 1),
+                    "n": len(values),
+                    "_pos": statistics.median(positions[name]),
+                }
+                for name, values in durations.items() if name in recent
+            ]
+            steps_out.sort(key=lambda st: st.pop("_pos"))
+            jobs_out[job_name][key] = {
+                "total_median": round(statistics.median(t for _, t, _ in group), 1),
+                "n": len(group),
+                "since": group[-1][0].isoformat(timespec="seconds"),
+                "steps": steps_out,
             }
     return {"version": 1, **meta, "jobs": jobs_out}
+
+
+MIN_HISTORY = 10  # fewer successful jobs than this in the history: calibrate from the API
+
+
+def history_profile(samples: list[tuple[dict, list[dict]]], cfg, limit: int) -> dict | None:
+    """Profile from the local history (`metrics.profile_samples`): the last `limit`
+    successful jobs of each job and runner class. None when the history is too thin."""
+    data = build_profile(samples, {
+        "source": "history",
+        "repo": cfg.repo,
+        "workflow": cfg.workflow,
+        "generated_at": now_utc().isoformat(timespec="seconds"),
+    }, limit=limit)
+    every = [g for by_key in data["jobs"].values() for k, g in by_key.items() if k == ANY_RUNNER]
+    data["runs_sampled"] = max((g["n"] for g in every), default=0)
+    data["oldest_run"] = min((g["since"] for g in every), default=None)
+    return data if data["runs_sampled"] >= MIN_HISTORY else None
 
 
 def _p75(values: list[float]) -> float:
@@ -182,6 +216,7 @@ def calibrate(gh, cfg, runs: int, progress=None) -> dict:
                 progress(i, len(collected))
 
     meta = {
+        "source": "api",
         "repo": cfg.repo,
         "workflow": cfg.workflow,
         "generated_at": now_utc().isoformat(timespec="seconds"),
