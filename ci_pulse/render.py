@@ -118,7 +118,8 @@ def job_status(job: JobView) -> str:
     if job.state == RUNNING and job.current:
         cur = job.current
         over = (cur.elapsed or 0) - cur.expected
-        timing = f"{fmt_dur(cur.elapsed)}/{fmt_dur(cur.expected)}"
+        guess = "" if cur.known else "~"  # no history: a share of the job's median
+        timing = f"{fmt_dur(cur.elapsed)}/{guess}{fmt_dur(cur.expected)}"
         if over > 0:
             timing += f" +{fmt_dur(over)}"
         return f"{cur.name} {timing} · ~{fmt_dur(job.eta)} left"

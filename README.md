@@ -81,8 +81,10 @@ gh ci-pulse metrics                            # history: runners, jobs, failure
 ```
 
 Keys in the panel: `s` opens the [settings](#settings-in-the-panel), `m` toggles
-mine/all, `b` toggles blocked PRs only, `r` refreshes now, `c` reloads the profile from
-disk (after a `calibrate` in another terminal), `q` quits. When the runs do not fit, the list scrolls between the fixed header and footer:
+mine/all, `b` toggles blocked PRs only, `r` refreshes now, `c` recalibrates the profile
+in the background (same as `calibrate`; the running jobs' ETAs switch to the new medians
+as soon as it ends), `q` quits. A profile rewritten by a `calibrate` in another terminal
+is picked up on its own. When the runs do not fit, the list scrolls between the fixed header and footer:
 `↑`/`↓` (or `k`/`j`, or the mouse wheel), `PgUp`/`PgDn` (or space), `Home`/`End` (or
 `g`/`G`).
 
@@ -209,12 +211,15 @@ stages, set `sequential = true` (`init` detects it).
 | `·` | skipped |
 
 - **Segment width** = the step's historical median. A step with no history (new or
-  renamed) uses `default_step_seconds` until the next calibration, and the job is
+  renamed) gets a share of the time the job's median leaves unexplained by its known
+  steps (at least `default_step_seconds`), shown as `elapsed/~guess`; the job is
   marked "(no history)" if the job itself is not in the profile.
 - **Bar length** = the job's expected duration, on the same scale for every line: the
   longest job takes the full width.
-- **Job ETA** = medians of the pending steps + what is left of the current step (if
-  the current step is already past its median, `+Xs` is shown). **Run ETA** = the
+- **Job ETA** = medians of the pending steps + what is left of the current step. Past
+  its median, the current step is expected to run up to its p75 (and `+Xs` is shown).
+  While a step with no history is still to run, the job ETA is never below the job's
+  median minus its elapsed time. **Run ETA** = the
   largest job ETA, since jobs run in parallel (or the sum, with `sequential = true`).
 - A queued job (no steps yet) uses the profile's steps.
 - A run whose bar jobs were all skipped shows "all jobs skipped" (or
@@ -273,7 +278,8 @@ besides the checks, and the run's header shows the most pressing item:
 
 `gh ci-pulse calibrate` fetches the workflow's last `profile.runs` **successful** runs
 and computes, per job and per step, the **median** and **p75** duration (successful
-steps only). Recalibrate when the CI changes or to refresh the numbers; a weekly
+steps only). Recalibrate when the CI changes or to refresh the numbers (the panel's footer says
+`⚠ profile stale` when a step on screen ran but is not in the profile); a weekly
 schedule works well (cron, launchd or Task Scheduler):
 
 ```sh
