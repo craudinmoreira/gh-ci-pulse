@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -132,8 +133,10 @@ class StoreTest(unittest.TestCase):
         gh = FakeGh()
         gh.repo_runs = [run(1)]
         gh.fail = True
-        metrics.time.sleep = lambda _s: None
-        self.assertEqual(metrics.sync(gh, self.store, REPO, None, 2), {"seen": 1, "recorded": 0, "failed": 1, "deferred": 0})
+        # scoped: assigning metrics.time.sleep replaced time.sleep for every later test
+        with mock.patch.object(metrics.time, "sleep"):
+            self.assertEqual(metrics.sync(gh, self.store, REPO, None, 2),
+                             {"seen": 1, "recorded": 0, "failed": 1, "deferred": 0})
         gh.fail = False
         self.assertEqual(metrics.sync(gh, self.store, REPO, None, 2), {"seen": 1, "recorded": 1, "failed": 0, "deferred": 0})
 

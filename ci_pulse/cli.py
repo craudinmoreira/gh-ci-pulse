@@ -372,7 +372,9 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
         bits.append(hour if compact else f"updated {hour}")
     if status:
         bits.append(status)
-    bits.append(_profile_status(cfgs, profiles, now, compact))
+    stale = {name for i, v in views for j in v.bar_jobs for name in j.new_steps}
+    bits.append(_profile_status(cfgs, profiles, now, compact, len(stale),
+                                interactive=status is not None))
     if gh and gh.calls:
         rate = f"{gh.rate_remaining}/{gh.rate_limit}" if gh.rate_remaining is not None else "?"
         bits.append(f"API {rate}" if compact
@@ -385,7 +387,7 @@ def frame(cfgs: list, profiles: list[Profile], snap: Snapshot, mine: bool, cols:
     footer = theme.paint(" · ".join(b for b in bits if b), "38;5;245")
     if status is not None:
         keys = ("s settings  m mine/all  b blocked  r refresh  q quit" if compact else
-                "[s] settings  [m] mine/all  [b] blocked  [r] refresh  [c] reload profile  "
+                "[s] settings  [m] mine/all  [b] blocked  [r] refresh  [c] recalibrate  "
                 "[l] columns  [↑↓ PgUp PgDn] scroll  [q] quit")
         footer += "\n" + theme.paint(keys, "38;5;242")
     if not snap.fetched_at and not snap.error and not snap.limited:
@@ -420,7 +422,10 @@ def rate_limit_notice(snap: Snapshot, now: datetime, compact: bool = False) -> s
     return f" ⚠ {name} API rate limit reached: {frozen} · {resume} "
 
 
-def _profile_status(cfgs, profiles, now, compact: bool = False) -> str:
+def _profile_status(cfgs, profiles, now, compact: bool = False, new_steps: int = 0,
+                    interactive: bool = False) -> str:
+    """`new_steps`: steps on screen that ran but the profile does not know, a sign the
+    workflow changed since the last calibration."""
     missing = [c.label or c.workflow for c, p in zip(cfgs, profiles) if p.empty]
     ages = [parse_ts(p.data.get("generated_at")) for p in profiles if not p.empty]
     parts = []
@@ -428,6 +433,11 @@ def _profile_status(cfgs, profiles, now, compact: bool = False) -> str:
         oldest = min(a for a in ages if a)
         parts.append(f"profile {fmt_dur((now - oldest).total_seconds())}"
                      + ("" if compact else " old"))
+    if new_steps:
+        how = "press c" if interactive else f"run `{prog()} calibrate`"
+        parts.append("⚠ profile stale" if compact else
+                     f"⚠ profile stale: {new_steps} step{'s' if new_steps > 1 else ''} "
+                     f"not in it ({how} to recalibrate)")
     if missing:
         parts.append(f"no profile: {', '.join(missing)}"
                      + ("" if compact else f" (run `{prog()} calibrate`)"))
@@ -494,6 +504,9 @@ def cmd_watch(args) -> int:
                 status = "paused"
             else:
                 status = f"next in {max(0, int(poller.next_at - time.monotonic()))}s"
+            session.reload_if_changed()  # a `calibrate` run in another terminal
+            if session.recent_status():
+                status += f" · calibrate: {session.status}"
             cols, rows = term.size()
             session.width = cols
             box = overlay.lines(cols, rows, theme) if overlay else None
@@ -526,7 +539,7 @@ def cmd_watch(args) -> int:
                 elif key in ("r", "R"):
                     poller.refresh()
                 elif key in ("c", "C"):
-                    session.reload_profiles()
+                    session.calibrate()
 
 
 def _short(path) -> str:
@@ -545,7 +558,9 @@ class WatchSession:
         self.profiles = profiles
         self.width = 120
         self.status: str | None = None
+        self.status_at = 0.0          # monotonic time of the last calibration message
         self.calibrating = False
+        self.mtimes = self._mtimes()
 
     def get(self, key: str):
         return getattr(self.cfgs[0], key)
@@ -575,7 +590,38 @@ class WatchSession:
         return _short(path), len(values)
 
     def reload_profiles(self) -> None:
+        # the frame reads `self.profiles` on each redraw: the running jobs' ETAs use the
+        # new medians from the next frame on, no need to wait for them to finish
+        self.mtimes = self._mtimes()
         self.profiles = _profiles(self.cfgs, self.ctx.root)
+
+    def _mtimes(self) -> list:
+        out = []
+        for cfg in self.cfgs:
+            try:
+                out.append(cfg.resolved_profile_path(self.ctx.root).stat().st_mtime)
+            except OSError:
+                out.append(None)
+        return out
+
+    def reload_if_changed(self) -> bool:
+        if self.calibrating or self._mtimes() == self.mtimes:
+            return False
+        self.reload_profiles()
+        return True
+
+    def recent_status(self, seconds: float = 15) -> bool:
+        """The calibration message is worth the footer while it runs and a while after."""
+        return bool(self.status) and (self.calibrating
+                                      or time.monotonic() - self.status_at < seconds)
+
+    @property
+    def status(self) -> str | None:
+        return self._status
+
+    @status.setter
+    def status(self, value: str | None) -> None:
+        self._status, self.status_at = value, time.monotonic()
 
     def calibrate(self) -> str | None:
         if self.calibrating:

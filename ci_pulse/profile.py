@@ -83,13 +83,17 @@ class Profile:
             steps=[StepStat(s["name"], s["median"], s["p75"], s["n"]) for s in raw["steps"]],
         )
 
-    def step_seconds(self, job_name: str, rclass: str | None, step_name: str) -> float | None:
+    def step_stat(self, job_name: str, rclass: str | None, step_name: str) -> StepStat | None:
         for rc in (rclass, ANY_RUNNER):
             stat = self.job(job_name, rc)
             step = stat and stat.step(step_name)
             if step:
-                return step.median
+                return step
         return None
+
+    def step_seconds(self, job_name: str, rclass: str | None, step_name: str) -> float | None:
+        step = self.step_stat(job_name, rclass, step_name)
+        return step.median if step else None
 
     def max_total(self, job_names: list[str]) -> float:
         totals = []

@@ -79,6 +79,8 @@ class StepView:
     state: str
     expected: float
     elapsed: float | None = None
+    p75: float | None = None        # historical p75 (None: no history)
+    known: bool = True              # False: not in the profile, `expected` is a guess
 
 
 @dataclass
@@ -97,6 +99,7 @@ class JobView:
     runner_name: str | None = None   # runner that picked up the job (already shortened)
     runner_wait: str | None = None   # no runner yet: requested labels
     hosted: bool = False             # the provider's own runner (@github, @gitlab)
+    new_steps: tuple = ()            # steps that ran but are not in the profile (stale)
 
 
 @dataclass
@@ -176,23 +179,17 @@ def build_job(job: dict | None, name: str, cfg, profile: Profile, now: datetime)
     stat = profile.job(name, rclass)
 
     steps: list[StepView] = []
+    new_steps: list[str] = []
     if raw_steps:
-        for raw in raw_steps:
-            if cfg.hidden(raw["name"]):
-                continue
-            expected = profile.step_seconds(name, rclass, raw["name"]) or cfg.default_step_seconds
-            st = step_state(raw.get("status"), raw.get("conclusion"))
-            elapsed = None
-            s0, s1 = parse_ts(raw.get("started_at")), parse_ts(raw.get("completed_at"))
-            if s0:
-                elapsed = ((s1 or now) - s0).total_seconds()
-            steps.append(StepView(raw["name"], st, max(expected, 1), elapsed))
+        steps, new_steps = _live_steps(raw_steps, name, rclass, stat, cfg, profile, now)
     elif stat:
-        steps = [StepView(s.name, PENDING, max(s.median, 1)) for s in stat.steps
+        steps = [StepView(s.name, PENDING, max(s.median, 1), p75=s.p75) for s in stat.steps
                  if not cfg.hidden(s.name)]
 
     if state == SKIPPED:
         steps = [StepView(s.name, SKIPPED, s.expected) for s in steps]
+    if state == FAILED:
+        new_steps = []  # a failed job runs steps a green run never does (`if: failure()`)
 
     current = next((s for s in steps if s.state == RUNNING), None)
     started = parse_ts(job.get("started_at"))
@@ -201,10 +198,14 @@ def build_job(job: dict | None, name: str, cfg, profile: Profile, now: datetime)
 
     eta = None
     if state in (RUNNING, PENDING):
-        remaining = sum(s.expected for s in steps if s.state == PENDING)
+        eta = sum(s.expected for s in steps if s.state == PENDING)
         if current:
-            remaining += max(0.0, current.expected - (current.elapsed or 0))
-        eta = remaining
+            eta += current_left(current)
+        guessing = any(not s.known for s in steps if s.state in (RUNNING, PENDING))
+        if guessing and stat:
+            # the step medians no longer describe this job (renamed or new steps): the
+            # job as a whole still takes about its median, whatever its steps are called
+            eta = max(eta, stat.total_median - (elapsed or 0))
 
     runner_name, runner_wait = runner_display(job, cfg)
     return JobView(
@@ -212,7 +213,59 @@ def build_job(job: dict | None, name: str, cfg, profile: Profile, now: datetime)
         sum(s.expected for s in steps), elapsed, eta, current,
         has_history=stat is not None, runner_name=runner_name, runner_wait=runner_wait,
         median_total=stat.total_median if stat else None, hosted=bool(runner_name) and hosted(job),
+        new_steps=tuple(new_steps),
     )
+
+
+def current_left(step: StepView) -> float:
+    """What is left of the running step: up to its median, then up to its p75 (a step
+    past its median usually runs a while longer, it does not end right now)."""
+    elapsed = step.elapsed or 0
+    if elapsed < step.expected:
+        return step.expected - elapsed
+    return max(0.0, (step.p75 or 0) - elapsed)
+
+
+def _live_steps(raw_steps: list[dict], name: str, rclass: str | None, stat, cfg,
+                profile: Profile, now: datetime) -> tuple[list[StepView], list[str]]:
+    """The job's steps as the API lists them, weighted by the profile. A step the profile
+    does not know (new or renamed) gets a share of the time the job's median leaves
+    unexplained by the known steps, instead of `default_step_seconds`, so a workflow
+    change does not shrink the ETA to a few seconds until the next calibration."""
+    rows, known_total, unknown = [], 0.0, []
+    for raw in raw_steps:
+        hist = profile.step_stat(name, rclass, raw["name"])
+        st = step_state(raw.get("status"), raw.get("conclusion"))
+        elapsed = None
+        s0, s1 = parse_ts(raw.get("started_at")), parse_ts(raw.get("completed_at"))
+        if s0:
+            elapsed = ((s1 or now) - s0).total_seconds()
+        rows.append((raw["name"], st, hist, elapsed))
+        if hist:
+            known_total += hist.median
+        else:
+            unknown.append((st, elapsed))
+
+    share = 0.0
+    if stat and unknown:
+        # finished unknown steps took what they took; the rest splits what is left
+        spent = sum(e or 0 for st, e in unknown if st not in (RUNNING, PENDING))
+        open_ = sum(1 for st, _ in unknown if st in (RUNNING, PENDING))
+        if open_:
+            share = (stat.total_median - known_total - spent) / open_
+
+    steps, new = [], []
+    for step_name, st, hist, elapsed in rows:
+        if cfg.hidden(step_name):
+            continue
+        if hist:
+            steps.append(StepView(step_name, st, max(hist.median, 1), elapsed, hist.p75))
+            continue
+        guess = max(share, cfg.default_step_seconds) if st in (RUNNING, PENDING) else (elapsed or 0)
+        steps.append(StepView(step_name, st, max(guess, 1), elapsed, known=False))
+        if stat and st in (RUNNING, DONE):
+            new.append(step_name)
+    return steps, new
 
 
 def build_run(run: dict, jobs: list[dict], pull: dict | None, cfg, profile: Profile,
