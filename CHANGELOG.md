@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.9.0...v0.10.0) (2026-12-09)
+
+
+### Features
+
+* **calibrate:** rebuild the profile from the local history, and on its own when stale ([#28](https://github.com/craudinmoreira/gh-ci-pulse/issues/28)) ([33f6ab0](https://github.com/craudinmoreira/gh-ci-pulse/commit/33f6ab03c949c5318ea42fe2bd9cac5ea6c82434))
+
+
+### Bug Fixes
+
+* **eta:** keep the ETA sane when the workflow changed since the last calibration ([#27](https://github.com/craudinmoreira/gh-ci-pulse/issues/27)) ([6d74b44](https://github.com/craudinmoreira/gh-ci-pulse/commit/6d74b441141b95cf3fedeced9fa2009df9c3dd81))
+
 ## [0.9.0](https://github.com/craudinmoreira/gh-ci-pulse/compare/v0.8.1...v0.9.0) (2026-12-08)
 
 
