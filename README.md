@@ -69,7 +69,7 @@ cd my-project
 gh ci-pulse --all                              # works right away: see "First run" below
 gh ci-pulse init --workflow ci.yml --workflow deploy.yml  # writes .ci-pulse.toml at the repo root
 gh ci-pulse init --workflow ci.yml --global    # or in the user config folder (project untouched)
-gh ci-pulse calibrate                          # reads the latest green runs and writes the profile
+gh ci-pulse calibrate                          # rebuilds the profile (local history, else the API)
 gh ci-pulse                                    # live panel (only my PRs)
 gh ci-pulse --all                              # everyone's PRs
 gh ci-pulse --once --all                       # a single frame, no colour when not a TTY
@@ -276,11 +276,22 @@ besides the checks, and the run's header shows the most pressing item:
 
 ## Historical profile
 
-`gh ci-pulse calibrate` fetches the workflow's last `profile.runs` **successful** runs
-and computes, per job and per step, the **median** and **p75** duration (successful
-steps only). Recalibrate when the CI changes or to refresh the numbers (the panel's footer says
-`⚠ profile stale` when a step on screen ran but is not in the profile); a weekly
-schedule works well (cron, launchd or Task Scheduler):
+`gh ci-pulse calibrate` computes, per job and per step, the **median** and **p75**
+duration of the last `profile.runs` **successful** jobs (successful steps only). Where
+the durations come from (`--source`):
+
+- `history`: the local [history](#history-and-metrics-gh-ci-pulse-metrics), which the
+  panel fills as runs finish. No API calls, takes a second, and counts the successful
+  jobs of failed runs too.
+- `api`: the workflow's last green runs, fetched from the API.
+- `auto` (default): the history when it has at least 10 successful jobs of the
+  workflow, else the API. `c` in the panel and **Recalibrate profile** do the same.
+
+A step not seen in the last 3 jobs of its group has left the workflow and is dropped.
+Recalibrate when the CI changes or to refresh the numbers. When a step on screen ran
+but is not in the profile, the footer says `⚠ profile stale` and, with the history on,
+the panel rebuilds the profile from it by itself (at most every 10 minutes). Without the
+history, a weekly schedule works well (cron, launchd or Task Scheduler):
 
 ```sh
 0 8 * * 1  cd ~/my-project && gh ci-pulse calibrate >/dev/null
@@ -289,7 +300,9 @@ schedule works well (cron, launchd or Task Scheduler):
 **Runner class:** the profile keeps provider runners (`github-hosted`,
 `gitlab-hosted`) and `self-hosted` apart, because the same step may take twice as
 long on your own runner. A class with fewer than 3 samples falls back to the
-all-runners aggregate (`*`).
+all-runners aggregate (`*`). There is no level per self-hosted machine: tried on a real
+history, each runner's own medians predicted worse than its class's, because a job's
+spread on one machine (load, caches) is larger than the gap between machines.
 
 By default the profile lives in the user cache folder (see [Files](#files)). To share
 it with your team, set `profile.path` in `.ci-pulse.toml` (relative to the repo root)

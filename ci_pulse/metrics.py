@@ -333,6 +333,38 @@ class Store:
             return self.db.execute(sql, params).fetchall()
 
 
+def profile_samples(store: Store, repo: str, workflow: str) -> list[tuple[dict, list[dict]]]:
+    """The workflow's successful jobs and their steps, as [(run, jobs)] in the API's
+    shape, for `profile.build_profile` (calibration from the history, no API calls)."""
+    jobs = store.query(
+        "SELECT job_id, run_id, job_name, runner_name, runner_group, labels, conclusion,"
+        " started_at, completed_at FROM jobs WHERE repo = ? AND workflow_file = ?"
+        " AND conclusion = 'success' AND started_at IS NOT NULL AND completed_at IS NOT NULL",
+        (repo, workflow))
+    steps: dict = {}
+    for row in store.query(
+            "SELECT s.job_id, s.number, s.name, s.conclusion, s.started_at, s.completed_at"
+            " FROM steps s JOIN jobs j ON j.job_id = s.job_id WHERE j.repo = ?"
+            " AND j.workflow_file = ? AND j.conclusion = 'success' ORDER BY s.number",
+            (repo, workflow)):
+        steps.setdefault(row["job_id"], []).append({
+            "number": row["number"], "name": row["name"], "conclusion": row["conclusion"],
+            "started_at": row["started_at"], "completed_at": row["completed_at"]})
+    runs: dict = {}
+    for row in jobs:
+        run = runs.setdefault(row["run_id"], ({"id": row["run_id"],
+                                                "created_at": row["started_at"]}, []))
+        run[0]["created_at"] = min(run[0]["created_at"], row["started_at"])
+        run[1].append({
+            "name": row["job_name"], "runner_name": row["runner_name"],
+            "runner_group_name": row["runner_group"],
+            "labels": json.loads(row["labels"] or "[]"), "conclusion": row["conclusion"],
+            "started_at": row["started_at"], "completed_at": row["completed_at"],
+            "steps": steps.get(row["job_id"], []),
+        })
+    return list(runs.values())
+
+
 # ---- recording from the panel, and sync -------------------------------------------------
 
 

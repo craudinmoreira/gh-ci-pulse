@@ -35,11 +35,14 @@ class FakePoller:
 
 
 class TempConfigDir(unittest.TestCase):
-    """XDG_CONFIG_HOME in a temporary folder: nothing touches the real one."""
+    """XDG folders in a temporary one: nothing touches the real ones."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.tmp.name})
+        # data and cache too: the history and the profiles must not be the user's
+        patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.tmp.name,
+                                               "XDG_DATA_HOME": self.tmp.name + "/data",
+                                               "XDG_CACHE_HOME": self.tmp.name + "/cache"})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
@@ -172,7 +175,7 @@ class SessionTest(TempConfigDir):
                 if not session.calibrating:
                     break
                 time.sleep(0.01)
-        self.assertEqual(session.calibration(), "done: 7 runs, now in use")
+        self.assertEqual(session.calibration(), "done: 7 runs from the API, now in use")
         self.assertEqual(session.profiles, ["new"])
         calibrate.assert_called_once()
 
