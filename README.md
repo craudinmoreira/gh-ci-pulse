@@ -78,6 +78,7 @@ gh ci-pulse --all --columns 2                  # runs side by side (default: aut
 gh ci-pulse --density compact                  # the narrow-terminal layout (default: auto, by width)
 gh ci-pulse profile                            # show the calibrated profile
 gh ci-pulse metrics                            # history: runners, jobs, failures
+gh ci-pulse usage --sync --since 2026-12-01    # hosted vs self-hosted hours, cost, gate time
 ```
 
 Keys in the panel: `s` opens the [settings](#settings-in-the-panel), `m` toggles
@@ -396,6 +397,44 @@ mode (the button at the top switches it). Runner names lose the `runner_strip` p
 and steps the `hide_steps` ones, as on the panel. The page needs history: keep the panel
 open (it records runs as they finish) or run `metrics sync` first.
 
+### Hosted vs self-hosted usage (`usage`)
+
+`gh ci-pulse usage` (also `gh ci-pulse metrics usage`) answers "how much ran on the
+provider's runners, how much on ours, what did it cost and what did the self-hosted
+runners save", and, split into named phases, "did that CI change make the gate faster,
+and at what machine cost". It reads the history; `--sync` fills the window first.
+
+```sh
+gh ci-pulse usage --sync --since 2026-12-01 --workflow test.yml
+gh ci-pulse usage --since 2026-12-01 --until 2026-12-22 --price-per-hour 0.36 \
+    --phase "before=2026-12-08T03:23" --phase "sharded=2026-12-17T18:20" \
+    --gate '^Tests' --html usage.html
+```
+
+- **Window**: runs *created* from `--since` to `--until` (both days included; default
+  the last 14 days), every workflow or only `--workflow`.
+- **Hosted vs self-hosted**: a job is self-hosted when its labels say `self-hosted` or
+  its runner is not one of GitHub's (`GitHub Actions <n>`). Jobs that never got a runner
+  (skipped) do not count.
+- **Cost**: each hosted job rounded up to the minute, as GitHub bills, times
+  `--price-per-hour` (default `[metrics] price_per_hour`, else 0.36 USD). *Avoided* is
+  what the self-hosted jobs would have cost on hosted runners at the same price.
+- **Per day, per runner and per job**: hours on each side and the self-hosted share;
+  runners show their last job, and self-hosted runners silent for 2+ days are flagged
+  idle (a machine that went offline). Matrix legs merge (`Tests shard 3/4` →
+  `Tests shard N`).
+- **Phases** (`--phase NAME=YYYY-MM-DDTHH:MM`, repeatable, UTC unless a zone is given):
+  each run falls in the last phase started before it was created. Per phase: runs,
+  hours and cost, *gates* (runs whose latest attempt has every job matching `--gate`
+  green), gate time p50/p90 (run creation to the last gate job's end), machine time per
+  gate (all jobs of that attempt) and median queue time on each side.
+- `--html PATH` also writes a self-contained page (no scripts, no network; light and
+  dark) with the same numbers as charts.
+
+`--sync` uses `--workers 4` parallel calls by default, waits out short (secondary) rate
+limits and stops at `--rate-floor`, like `metrics sync`; completed runs already in the
+history are never fetched again.
+
 ## Configuration (`.ci-pulse.toml`)
 
 Lookup order: `--config`, `<repo root>/.ci-pulse.toml`, and the personal file in the
@@ -431,6 +470,7 @@ older format, with top-level `workflow` + `[[jobs]]`, is still accepted.
 | `profile.path` | user cache | where to write/read the profile (only with a single workflow) |
 | `metrics.enabled` | `true` | the panel records finished runs in the history |
 | `metrics.path` | user data folder | history database |
+| `metrics.price_per_hour` | `0.36` | USD per hosted runner hour, for `usage` |
 | `[[workflows]]` `file` | (required) | file in `.github/workflows/` (GitLab: `.gitlab-ci.yml`) |
 | `[[workflows]]` `label` | the file | short name on screen |
 | `[[workflows]]` `events` | `["*"]` | run events shown (`"*"` = any) |
@@ -503,7 +543,8 @@ Layout: `api.py` (client base: CLI call, ETag, rate limit), `github.py` /
 reader for Python < 3.11), `profile.py` (calibration, pure), `metrics.py` (SQLite
 history, sync and report), `model.py` (display state, pure, takes `now`),
 `render.py` (ANSI), `settings.py` (the settings overlay), `tui.py` (alternate screen
-and keyboard, POSIX and Windows), `dashboard.py` + `dashboard.html` (`metrics html` page), `cli.py` (commands).
+and keyboard, POSIX and Windows), `dashboard.py` + `dashboard.html` (`metrics html` page), `usage.py` (`usage` report:
+hosted vs self-hosted, pure, plus its HTML), `cli.py` (commands).
 
 ### Releases
 

@@ -17,6 +17,7 @@ from pathlib import Path
 from . import __version__, prog
 from . import config as config_mod
 from . import metrics as metrics_mod
+from . import usage as usage_mod
 from . import paths, providers
 from .api import (PROVIDER_NAMES, CliError, RateLimited, git_root, minutes_left, now_utc,
                   parse_ts)
@@ -50,7 +51,7 @@ def _utf8_output() -> None:
 def main(argv: list[str]) -> int:
     _utf8_output()
     parser = build_parser()
-    commands = {"watch", "calibrate", "init", "profile", "metrics"}
+    commands = {"watch", "calibrate", "init", "profile", "metrics", "usage"}
     if not argv or (argv[0] not in commands and argv[0] not in ("-h", "--help", "--version")):
         argv = ["watch", *argv]  # `gh ci-pulse --all` == `gh ci-pulse watch --all`
     args = parser.parse_args(argv)
@@ -145,7 +146,38 @@ def build_parser() -> argparse.ArgumentParser:
     mh.set_defaults(func=cmd_metrics_html)
     mp = msub.add_parser("path", parents=[common], help="show where the database is")
     mp.set_defaults(func=cmd_metrics_path)
+    _usage_args(msub.add_parser("usage", parents=[common], help=USAGE_HELP))
+    _usage_args(sub.add_parser("usage", parents=[common], help=USAGE_HELP + " (= metrics usage)"))
     return p
+
+
+USAGE_HELP = "hosted vs self-hosted hours, cost and gate time, per day/phase/runner/job"
+
+
+def _date_arg(value: str) -> datetime:
+    try:
+        return datetime.fromisoformat(value).replace(tzinfo=None).astimezone()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid date {value!r} (use YYYY-MM-DD)") from None
+
+
+def _usage_args(u) -> None:
+    u.add_argument("--since", type=_date_arg, help="first day (YYYY-MM-DD; default: 14 days ago)")
+    u.add_argument("--until", type=_date_arg, help="last day, inclusive (default: today)")
+    u.add_argument("--workflow", help="only this workflow (.yml file); default: all")
+    u.add_argument("--price-per-hour", type=float,
+                   help="USD per hosted hour (default: [metrics] price_per_hour or 0.36)")
+    u.add_argument("--phase", action="append", default=[], metavar="NAME=YYYY-MM-DDTHH:MM",
+                   help="start of a named phase (UTC unless a zone is given); repeatable")
+    u.add_argument("--gate", default=usage_mod.DEFAULT_GATE,
+                   help="regex of the gate's job names (default: ^Tests)")
+    u.add_argument("--sync", action="store_true",
+                   help="fetch the window's finished runs into the history first")
+    u.add_argument("--workers", type=int, default=4, help="parallel API calls in --sync (default: 4)")
+    u.add_argument("--rate-floor", type=int, default=metrics_mod.RATE_FLOOR,
+                   help="--sync stops when the remaining API quota drops below this")
+    u.add_argument("--html", metavar="PATH", help="also write a self-contained HTML report")
+    u.set_defaults(func=cmd_usage)
 
 
 @dataclass
@@ -1075,4 +1107,56 @@ def cmd_metrics_html(args) -> int:
     if not args.no_open:
         import webbrowser
         webbrowser.open(out.resolve().as_uri())
+    return 0
+
+
+# ---- usage ---------------------------------------------------------------------------------
+
+
+def cmd_usage(args) -> int:
+    ctx, cfgs, store = _metrics_store(args)
+    repo = ctx.repo
+    today = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    since = args.since or today - timedelta(days=14)
+    until = (args.until or today) + timedelta(days=1)  # inclusive last day
+    if until <= since:
+        raise ValueError("--until must not be before --since")
+    price = args.price_per_hour if args.price_per_hour is not None else (
+        cfgs[0].price_per_hour if cfgs else usage_mod.DEFAULT_PRICE)
+    phases = [usage_mod.parse_phase(p) for p in args.phase]
+    hosted_label = PROVIDER_NAMES.get(ctx.provider, "hosted").lower()
+
+    if args.sync:
+        gh = ctx.client(conditional=False)
+
+        def progress(i, n):
+            if sys.stderr.isatty() and (i % 10 == 0 or i == n):
+                print(f"\r  jobs of {i}/{n} runs", end="", file=sys.stderr, flush=True)
+
+        print(f"Syncing {repo} ({args.workflow or 'all workflows'}), "
+              f"{since:%Y-%m-%d} to {until - timedelta(days=1):%Y-%m-%d}…", file=sys.stderr)
+        out = metrics_mod.sync(gh, store, repo, [args.workflow] if args.workflow else None, 0,
+                               progress, args.rate_floor, since=since,
+                               until=min(until, now_utc()), workers=args.workers)
+        print(file=sys.stderr)
+        print(f"{out['seen']} finished runs, {out['recorded']} fetched now"
+              + (f", {out['deferred']} deferred (API quota)" if out["deferred"] else "")
+              + (f", {out['failed']} failed" if out["failed"] else "") + ".", file=sys.stderr)
+
+    jobs, runs = usage_mod.load(store, repo, since, until, args.workflow)
+    if not runs:
+        print(f"No runs of {repo} between {since:%Y-%m-%d} and {until - timedelta(days=1):%Y-%m-%d} "
+              f"in {store.path}. Pass --sync (or run `{prog()} metrics sync`).", file=sys.stderr)
+        return 1
+    rep = usage_mod.compute(jobs, runs, price=price, phases=phases, gate=args.gate)
+    window = f"{since:%Y-%m-%d} to {until - timedelta(days=1):%Y-%m-%d}"
+    print(f"Usage of {repo} ({args.workflow or 'all workflows'}), {window}\n")
+    print("\n".join(usage_mod.render_text(rep, hosted_label)))
+    if args.html:
+        out_path = Path(args.html).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(usage_mod.render_html(rep, repo=repo, window=window,
+                                                  workflow=args.workflow,
+                                                  hosted_label=hosted_label), encoding="utf-8")
+        print(f"\nHTML: {out_path}")
     return 0

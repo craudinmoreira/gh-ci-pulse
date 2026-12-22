@@ -428,16 +428,32 @@ def _retry(fn, attempts: int = 3):
 RATE_FLOOR = 1000  # sync stops before the token's remaining quota drops below this
 
 
+SHORT_LIMIT = 120  # a limit that resets within this many seconds is waited out (secondary)
+
+
+def _wait_short_limit(exc: RateLimited, sleep=time.sleep) -> bool:
+    """Secondary rate limits reset within a minute or two: wait and say so."""
+    if exc.until is None:
+        return False
+    wait = (exc.until - now_utc()).total_seconds()
+    if wait > SHORT_LIMIT:
+        return False
+    sleep(max(1.0, wait + 1))
+    return True
+
+
 def sync(gh, store: Store, repo: str, workflows: list[str] | None, days: int,
-         progress=None, rate_floor: int = RATE_FLOOR) -> dict:
-    """Fetches the finished runs of the last `days` days.
+         progress=None, rate_floor: int = RATE_FLOOR, since: datetime | None = None,
+         until: datetime | None = None, workers: int = 8, sleep=time.sleep) -> dict:
+    """Fetches the finished runs of the last `days` days (or of [`since`, `until`]).
 
     Returns {seen, recorded, failed, deferred}: `failed` = runs whose API call failed
     3 times; `deferred` = runs not fetched because the rate limit reached
     `rate_floor`. Both are retried by the next sync (only recorded runs are skipped).
+    A short (secondary) rate limit is waited out, up to 3 times per run.
     """
-    since = now_utc() - timedelta(days=days)
-    runs = list_completed_runs(gh, repo, workflows, since)
+    since = since or now_utc() - timedelta(days=days)
+    runs = list_completed_runs(gh, repo, workflows, since, until)
     todo = [r for r in runs if not store.has_run(r["id"], r.get("run_attempt"))]
     stop = threading.Event()
 
@@ -446,16 +462,19 @@ def sync(gh, store: Store, repo: str, workflows: list[str] | None, days: int,
         if stop.is_set() or (remaining is not None and remaining < rate_floor):
             stop.set()
             return run, "deferred"
-        try:
-            return run, _retry(lambda: gh.run_jobs(repo, run["id"], filter="all"))
-        except RateLimited:  # quota spent: the rest waits for the next sync
-            stop.set()
-            return run, "deferred"
-        except Exception:  # noqa: BLE001
-            return run, None
+        for _ in range(3):
+            try:
+                return run, _retry(lambda: gh.run_jobs(repo, run["id"], filter="all"))
+            except RateLimited as exc:  # quota spent: the rest waits for the next sync
+                if stop.is_set() or not _wait_short_limit(exc, sleep):
+                    break
+            except Exception:  # noqa: BLE001
+                return run, None
+        stop.set()
+        return run, "deferred"
 
     out = {"seen": len(runs), "recorded": 0, "failed": 0, "deferred": 0}
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for i, (run, jobs) in enumerate(pool.map(fetch, todo), 1):
             if jobs == "deferred":
                 out["deferred"] += 1
