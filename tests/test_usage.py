@@ -219,6 +219,7 @@ class StoreAndCliTest(unittest.TestCase):
                     mock.patch("sys.stderr"):
                 self.assertEqual(cli.main(["metrics", "usage", "--offline", "--since", "2025-01-01",
                                            "--until", "2025-01-02"]), 1)
+            store.close()  # Windows cannot delete an open database file
 
 
 class ConfigTest(unittest.TestCase):
