@@ -42,6 +42,10 @@ def job(jid, name, runner, conclusion="success", dur=300, queue=30, attempt=1, f
             "completed_at": ts(100) if status == "completed" else None, "steps": steps}
 
 
+def _counts(out):
+    return {k: v for k, v in out.items() if k != "covered"}
+
+
 class StoreTest(unittest.TestCase):
     def setUp(self):
         self.store = metrics.Store(":memory:")
@@ -126,8 +130,8 @@ class StoreTest(unittest.TestCase):
         gh = FakeGh()
         gh.repo_runs = [run(1), run(2)]
         gh.all_jobs = [job(11, "test", "linux-large")]
-        self.assertEqual(metrics.sync(gh, self.store, REPO, None, 30), {"seen": 2, "recorded": 2, "failed": 0, "deferred": 0})
-        self.assertEqual(metrics.sync(gh, self.store, REPO, None, 30), {"seen": 2, "recorded": 0, "failed": 0, "deferred": 0})
+        self.assertEqual(_counts(metrics.sync(gh, self.store, REPO, None, 30)), {"seen": 2, "recorded": 2, "failed": 0, "deferred": 0})
+        self.assertEqual(_counts(metrics.sync(gh, self.store, REPO, None, 30)), {"seen": 2, "recorded": 0, "failed": 0, "deferred": 0})
 
     def test_sync_skips_run_that_keeps_failing_and_retries_later(self):
         gh = FakeGh()
@@ -135,10 +139,10 @@ class StoreTest(unittest.TestCase):
         gh.fail = True
         # scoped: assigning metrics.time.sleep replaced time.sleep for every later test
         with mock.patch.object(metrics.time, "sleep"):
-            self.assertEqual(metrics.sync(gh, self.store, REPO, None, 2),
+            self.assertEqual(_counts(metrics.sync(gh, self.store, REPO, None, 2)),
                              {"seen": 1, "recorded": 0, "failed": 1, "deferred": 0})
         gh.fail = False
-        self.assertEqual(metrics.sync(gh, self.store, REPO, None, 2), {"seen": 1, "recorded": 1, "failed": 0, "deferred": 0})
+        self.assertEqual(_counts(metrics.sync(gh, self.store, REPO, None, 2)), {"seen": 1, "recorded": 1, "failed": 0, "deferred": 0})
 
     def test_sync_stops_before_exhausting_the_rate_limit(self):
         gh = FakeGh()

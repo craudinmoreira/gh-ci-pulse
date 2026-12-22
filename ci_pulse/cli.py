@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import shutil
 import sys
 import threading
@@ -17,6 +18,7 @@ from pathlib import Path
 from . import __version__, prog
 from . import config as config_mod
 from . import metrics as metrics_mod
+from . import usage as usage_mod
 from . import paths, providers
 from .api import (PROVIDER_NAMES, CliError, RateLimited, git_root, minutes_left, now_utc,
                   parse_ts)
@@ -50,10 +52,11 @@ def _utf8_output() -> None:
 def main(argv: list[str]) -> int:
     _utf8_output()
     parser = build_parser()
-    commands = {"watch", "calibrate", "init", "profile", "metrics"}
+    commands = {"watch", "calibrate", "init", "profile", "metrics", "usage"}
     if not argv or (argv[0] not in commands and argv[0] not in ("-h", "--help", "--version")):
         argv = ["watch", *argv]  # `gh ci-pulse --all` == `gh ci-pulse watch --all`
     args = parser.parse_args(argv)
+    args.command_line = " ".join([prog(), *map(shlex.quote, argv)])  # shown in HTML reports
     try:
         return args.func(args)
     except (CliError, FileNotFoundError, ValueError) as exc:
@@ -65,7 +68,8 @@ def main(argv: list[str]) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog=prog(), description="Live CI progress (GitHub Actions and GitLab CI).")
+        prog=prog(), description="Live CI progress (GitHub Actions and GitLab CI).",
+        epilog=recipes(), formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=__version__)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-R", "--repo",
@@ -145,7 +149,79 @@ def build_parser() -> argparse.ArgumentParser:
     mh.set_defaults(func=cmd_metrics_html)
     mp = msub.add_parser("path", parents=[common], help="show where the database is")
     mp.set_defaults(func=cmd_metrics_path)
+    _usage_args(msub.add_parser("usage", parents=[common], help=USAGE_HELP))
+    _usage_args(sub.add_parser("usage", parents=[common], help=USAGE_HELP + " (= metrics usage)"))
     return p
+
+
+def recipes() -> str:
+    """Common tasks, shown under `--help`: nobody reads a list of flags, everybody copies an
+    example."""
+    p = prog()
+    rows = [
+        (f"{p}", "live panel of your PRs' runs (--all: everyone's)"),
+        (f"{p} usage --html usage.html",
+         "hosted vs self-hosted hours and cost, last 14 days"),
+        (f"{p} usage --workflow test.yml --phase before=2026-12-01T00:00 "
+         "--phase after=2026-12-17T18:00", None),
+        ("", "compare gate time and runner share before and after a CI change"),
+        (f"{p} metrics html", "charts of job and step durations, last 30 days"),
+        (f"{p} metrics sync", "fetch the finished runs of the last 30 days into the history"),
+        ("", "(the panel records runs only while it is open)"),
+        (f"{p} metrics export", "the history as CSV"),
+    ]
+    width = max(len(c) for c, d in rows if d is not None and c)
+    lines = ["common tasks:"]
+    for cmd, desc in rows:
+        if desc is None:
+            lines.append(f"  {cmd}")
+        else:
+            lines.append(f"  {cmd.ljust(width)}  {desc}".rstrip())
+    lines += ["", f"`{p} <command> --help` lists each command's options."]
+    return "\n".join(lines)
+
+
+def _command_line(args) -> str:
+    return getattr(args, "command_line", None) or prog()
+
+
+def coverage_note(missing: list, sync_cmd: str) -> str:
+    """One line on the days the history may lack, with the command that fills them."""
+    n = len(missing)
+    return (f"{n} day{'s' if n != 1 else ''} of the period never synced "
+            f"({metrics_mod.day_ranges(missing)}): numbers there may be short. "
+            f"Fill them with `{sync_cmd}`.")
+
+
+USAGE_HELP = "hosted vs self-hosted hours, cost and gate time, per day/phase/runner/job"
+
+
+def _date_arg(value: str) -> datetime:
+    try:
+        return datetime.fromisoformat(value).replace(tzinfo=None).astimezone()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid date {value!r} (use YYYY-MM-DD)") from None
+
+
+def _usage_args(u) -> None:
+    u.add_argument("--since", type=_date_arg, help="first day (YYYY-MM-DD; default: 14 days ago)")
+    u.add_argument("--until", type=_date_arg, help="last day, inclusive (default: today)")
+    u.add_argument("--workflow", help="only this workflow (.yml file); default: all")
+    u.add_argument("--price-per-hour", type=float,
+                   help="USD per hosted hour (default: [metrics] price_per_hour or 0.36)")
+    u.add_argument("--phase", action="append", default=[], metavar="NAME=YYYY-MM-DDTHH:MM",
+                   help="start of a named phase (UTC unless a zone is given); repeatable")
+    u.add_argument("--gate", default=usage_mod.DEFAULT_GATE,
+                   help="regex of the gate's job names (default: ^Tests)")
+    u.add_argument("--offline", action="store_true",
+                   help="use only the local history; by default the days of the period not "
+                        "synced yet are fetched first (days already synced are not)")
+    u.add_argument("--sync", action="store_true", help=argparse.SUPPRESS)  # now the default
+    u.add_argument("--workers", type=int, default=4, help="parallel API calls when fetching (default: 4)")
+    u.add_argument("--rate-floor", type=int, default=metrics_mod.RATE_FLOOR,
+                   help="fetching stops when the remaining API quota drops below this")
+    u.add_argument("--html", metavar="PATH", help="also write a self-contained HTML report")
+    u.set_defaults(func=cmd_usage)
 
 
 @dataclass
@@ -1011,7 +1087,12 @@ def cmd_metrics_report(args) -> int:
               "runs as they finish).")
         return 1
     print(f"{tot['runs']} runs and {tot['jobs']} jobs recorded, from {tot['oldest'][:10]} to "
-          f"{tot['newest'][:10]}. Report window: last {args.days} days.\n")
+          f"{tot['newest'][:10]}. Report window: last {args.days} days.")
+    missing = metrics_mod.missing_days(store, repo, [c.workflow for c in cfgs] or None, since,
+                                       now_utc())
+    if missing:
+        print(coverage_note(missing, f"{prog()} metrics sync --days {args.days}"))
+    print()
 
     strip = cfgs[0].runner_strip if cfgs else []
 
@@ -1070,9 +1151,93 @@ def cmd_metrics_html(args) -> int:
     out = Path(args.out).expanduser() if args.out else (
         paths.data_dir() / "reports" / f"{prefix}{config_mod.slug(ctx.repo)}.html")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(dashboard.render(data), encoding="utf-8")
+    sync_cmd = f"{prog()} metrics sync --days {args.days}"
+    missing = metrics_mod.missing_days(store, ctx.repo, [c.workflow for c in cfgs] or None,
+                                       since, now_utc())
+    warning = coverage_note(missing, sync_cmd) if missing else None
+    if warning:
+        print(warning, file=sys.stderr)
+    footer = (f"Generated with `{_command_line(args)}`. To update: `{sync_cmd}`, "
+              "then the same command again.")
+    out.write_text(dashboard.render(data, warning=warning, footer=footer), encoding="utf-8")
     print(f"{len(data['jobs']['t'])} jobs, last {args.days} days: {out}")
     if not args.no_open:
         import webbrowser
         webbrowser.open(out.resolve().as_uri())
+    return 0
+
+
+# ---- usage ---------------------------------------------------------------------------------
+
+
+def _usage_sync(args, ctx, store, workflows, since, end) -> set:
+    """Fetches the days of the period not synced yet (today always, while it settles).
+    Returns the days now complete. A failure only warns: the report uses the history."""
+    done = metrics_mod.synced_days(store, ctx.repo, workflows)
+    days = [d for d in metrics_mod.utc_days(since, end) if d not in done]
+    if not days:
+        return set()
+
+    def progress(i, n):
+        if sys.stderr.isatty() and (i % 10 == 0 or i == n):
+            print(f"\r  jobs of {i}/{n} runs", end="", file=sys.stderr, flush=True)
+
+    print(f"Fetching {len(days)} day{'s' if len(days) != 1 else ''} not synced yet "
+          f"({metrics_mod.day_ranges(days)}; --offline skips this)…", file=sys.stderr)
+    try:
+        out = metrics_mod.sync(ctx.client(conditional=False), store, ctx.repo, workflows, 0,
+                               progress, args.rate_floor, since=since, until=end,
+                               workers=args.workers, only_days=days)
+    except Exception as exc:  # noqa: BLE001 - offline, no token, API down: report what we have
+        print(f"Could not fetch ({exc}); using the history as it is.", file=sys.stderr)
+        return set()
+    if out["recorded"] or out["deferred"] or out["failed"]:
+        print(file=sys.stderr)
+    print(f"{out['seen']} finished runs, {out['recorded']} fetched now"
+          + (f", {out['deferred']} deferred (API quota)" if out["deferred"] else "")
+          + (f", {out['failed']} failed" if out["failed"] else "") + ".", file=sys.stderr)
+    return out["covered"]
+
+
+def cmd_usage(args) -> int:
+    ctx, cfgs, store = _metrics_store(args)
+    repo = ctx.repo
+    today = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    since = args.since or today - timedelta(days=14)
+    until = (args.until or today) + timedelta(days=1)  # inclusive last day
+    if until <= since:
+        raise ValueError("--until must not be before --since")
+    price = args.price_per_hour if args.price_per_hour is not None else (
+        cfgs[0].price_per_hour if cfgs else usage_mod.DEFAULT_PRICE)
+    phases = [usage_mod.parse_phase(p) for p in args.phase]
+    hosted_label = PROVIDER_NAMES.get(ctx.provider, "hosted").lower()
+
+    workflows = [args.workflow] if args.workflow else None
+    end = min(until, now_utc())
+    covered: set = set()
+    if not args.offline:
+        covered = _usage_sync(args, ctx, store, workflows, since, end)
+
+    jobs, runs = usage_mod.load(store, repo, since, until, args.workflow)
+    if not runs:
+        print(f"No runs of {repo} between {since:%Y-%m-%d} and {until - timedelta(days=1):%Y-%m-%d} "
+              f"in {store.path}. Pass --sync (or run `{prog()} metrics sync`).", file=sys.stderr)
+        return 1
+    rep = usage_mod.compute(jobs, runs, price=price, phases=phases, gate=args.gate)
+    window = f"{since:%Y-%m-%d} to {until - timedelta(days=1):%Y-%m-%d}"
+    missing = metrics_mod.missing_days(store, repo, workflows, since, end, covered)
+    warning = coverage_note(missing, " ".join(
+        a for a in shlex.split(_command_line(args)) if a != "--offline")) if missing else None
+    print(f"Usage of {repo} ({args.workflow or 'all workflows'}), {window}\n")
+    if warning:
+        print(warning + "\n")
+    print("\n".join(usage_mod.render_text(rep, hosted_label)))
+    if args.html:
+        out_path = Path(args.html).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(usage_mod.render_html(rep, repo=repo, window=window,
+                                                  workflow=args.workflow,
+                                                  hosted_label=hosted_label, warning=warning,
+                                                  command=_command_line(args)), encoding="utf-8")
+        print(f"\nHTML: {out_path}")
     return 0

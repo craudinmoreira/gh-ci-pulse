@@ -54,6 +54,7 @@ class Config:
     sequential: bool = False          # chained jobs (needs): ETA sums instead of max
     metrics_enabled: bool = True      # the panel records finished runs in the history
     metrics_path: str | None = None   # SQLite database (default: user data folder)
+    price_per_hour: float = 0.36      # USD per hosted runner hour, for `usage`
     provider: str = "github"          # github | gitlab (set from the command line)
     file_values: dict = field(default_factory=dict, repr=False)  # OVERRIDE_KEYS before overrides
     overrides_path: str | None = None                            # personal overrides file
@@ -189,6 +190,11 @@ def apply_settings(cfg: Config, raw: dict, source: str | None) -> None:
         cfg.metrics_enabled = bool(metrics["enabled"])
     if "path" in metrics:
         cfg.metrics_path = metrics["path"] or None
+    if "price_per_hour" in metrics:
+        price = metrics["price_per_hour"]
+        if isinstance(price, bool) or not isinstance(price, (int, float)) or price < 0:
+            raise ValueError(f"{source}: metrics.price_per_hour must be a number of at least 0")
+        cfg.price_per_hour = float(price)
 
 
 def write_overrides(path: Path, values: dict) -> None:
@@ -280,6 +286,7 @@ def render_toml(configs: list[Config]) -> str:
         "[metrics]",
         f"enabled = {'true' if first.metrics_enabled else 'false'}                # the panel records finished runs in the history (SQLite)",
         "# path = \"ci-pulse-metrics.sqlite\"   # default: user data folder",
+        "# price_per_hour = 0.36            # USD per hosted runner hour (`usage` report)",
     ]
     for cfg in configs:
         lines += [
