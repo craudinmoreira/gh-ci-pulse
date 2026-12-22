@@ -24,6 +24,18 @@ runners @build-01 #42 test · @github ×2 · ⏳gpu ×1
   …
 ```
 
+Common tasks (the same list closes `gh ci-pulse --help`):
+
+```sh
+gh ci-pulse                                  # live panel of your PRs' runs (--all: everyone's)
+gh ci-pulse usage --html usage.html          # hosted vs self-hosted hours and cost, last 14 days
+gh ci-pulse usage --workflow test.yml --phase before=2026-12-01T00:00 --phase after=2026-12-17T18:00
+                                             # gate time and runner share before/after a CI change
+gh ci-pulse metrics html                     # charts of job and step durations, last 30 days
+gh ci-pulse metrics sync                     # fetch the last 30 days of finished runs into the history
+gh ci-pulse metrics export                   # the history as CSV
+```
+
 No dependencies beyond Python 3.9+ (standard library only) and your provider's CLI,
 already logged in: [`gh`](https://cli.github.com/) for GitHub or
 [`glab`](https://gitlab.com/gitlab-org/cli) for GitLab.
@@ -78,7 +90,7 @@ gh ci-pulse --all --columns 2                  # runs side by side (default: aut
 gh ci-pulse --density compact                  # the narrow-terminal layout (default: auto, by width)
 gh ci-pulse profile                            # show the calibrated profile
 gh ci-pulse metrics                            # history: runners, jobs, failures
-gh ci-pulse usage --sync --since 2026-12-01    # hosted vs self-hosted hours, cost, gate time
+gh ci-pulse usage --since 2026-12-01            # hosted vs self-hosted hours, cost, gate time
 ```
 
 Keys in the panel: `s` opens the [settings](#settings-in-the-panel), `m` toggles
@@ -316,6 +328,13 @@ with each job's runner, queue time, duration, result and steps. For the past, `s
 fetches finished runs from the API. One database serves every repository (`repo`
 column), one per provider (`gh ci-pulse metrics path` shows where).
 
+`sync` remembers which days it listed in full (a day counts once its runs had 6 hours to
+finish), and the reports use that: `metrics`, `metrics html` and `usage` say which days
+of their period were never synced, with the command that fills them, in the terminal
+and as a banner on the HTML page. The pages also end with the command that generated
+them. History filled only by the panel shows as not synced, since the panel misses what
+finishes while it is closed.
+
 ```sh
 gh ci-pulse metrics sync --days 30        # workflows in the .toml; --all-workflows for all
 gh ci-pulse metrics                       # report: runners, jobs per runner, failures
@@ -402,10 +421,13 @@ open (it records runs as they finish) or run `metrics sync` first.
 `gh ci-pulse usage` (also `gh ci-pulse metrics usage`) answers "how much ran on the
 provider's runners, how much on ours, what did it cost and what did the self-hosted
 runners save", and, split into named phases, "did that CI change make the gate faster,
-and at what machine cost". It reads the history; `--sync` fills the window first.
+and at what machine cost". It first fetches the days of the period that no sync has
+listed yet (today always, until it settles), then reports from the history; days
+already synced cost no API call. `--offline` skips the fetch and reports what the
+history has, flagging the days never synced.
 
 ```sh
-gh ci-pulse usage --sync --since 2026-12-01 --workflow test.yml
+gh ci-pulse usage --since 2026-12-01 --workflow test.yml
 gh ci-pulse usage --since 2026-12-01 --until 2026-12-22 --price-per-hour 0.36 \
     --phase "before=2026-12-08T03:23" --phase "sharded=2026-12-17T18:20" \
     --gate '^Tests' --html usage.html
@@ -431,9 +453,11 @@ gh ci-pulse usage --since 2026-12-01 --until 2026-12-22 --price-per-hour 0.36 \
 - `--html PATH` also writes a self-contained page (no scripts, no network; light and
   dark) with the same numbers as charts.
 
-`--sync` uses `--workers 4` parallel calls by default, waits out short (secondary) rate
+The fetch uses `--workers 4` parallel calls by default, waits out short (secondary) rate
 limits and stops at `--rate-floor`, like `metrics sync`; completed runs already in the
-history are never fetched again.
+history are never fetched again. If it fails (no network, no token), the report still
+comes out, from the history, with the missing days flagged. The first run on a long
+period lists every day once (one call per day, plus one per run not recorded yet).
 
 ## Configuration (`.ci-pulse.toml`)
 

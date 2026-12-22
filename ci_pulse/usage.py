@@ -331,6 +331,8 @@ CSS = """
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1100px;margin:0 auto;padding:24px}
+.banner{margin:12px 0;padding:10px 14px;border-left:4px solid var(--warn);background:var(--card)}
+footer{margin-top:32px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}
 .meta,.note{color:var(--muted);font-size:12.5px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:16px 0}
@@ -419,7 +421,8 @@ def _hbars(rows: list[tuple[str, float, float, str]], unit: str = "h") -> str:
 
 
 def render_html(rep: dict, *, repo: str, window: str, workflow: str | None,
-                hosted_label: str = "github", generated: datetime | None = None) -> str:
+                hosted_label: str = "github", generated: datetime | None = None,
+                warning: str | None = None, command: str | None = None) -> str:
     generated = generated or datetime.now(timezone.utc)
     t = rep["total"]
     kpis = [
@@ -451,6 +454,9 @@ def render_html(rep: dict, *, repo: str, window: str, workflow: str | None,
     kpi_html = "".join(f'<div class="kpi"><b>{_e(v)}</b><span>{_e(k)}</span></div>' for v, k in kpis)
     head_html = "".join(f"<th>{_e(h)}</th>" for h in head_cells)
     stamp = generated.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    banner_html = f'<p class="banner">{_e(warning)}</p>' if warning else ""
+    footer_html = (f"<footer>Generated with <code>{_e(command)}</code>. Run it again to update: "
+                   "it fetches only the days not synced yet.</footer>") if command else ""
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -459,6 +465,7 @@ def render_html(rep: dict, *, repo: str, window: str, workflow: str | None,
 <h1>CI usage: {_e(hosted_label)}-hosted vs self-hosted</h1>
 <div class="meta">{_e(repo)}{_e(scope)} · {_e(window)} · price ${rep['price']:.2f}/hour,
 each job billed rounded up to the minute · generated {_e(stamp)}</div>
+{banner_html}
 <div class="kpis">{kpi_html}</div>
 
 <h2>Machine hours per day</h2>{_legend(hosted_label)}
@@ -479,5 +486,6 @@ machine / gate sums every job of that attempt.</p>
 <h2>Jobs</h2>{_legend(hosted_label)}
 <p class="note">Matrix legs are merged (<code>Tests shard 3/4</code> → <code>Tests shard N</code>).</p>
 {job_bars}
+{footer_html}
 </main></body></html>
 """

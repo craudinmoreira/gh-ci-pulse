@@ -37,7 +37,7 @@ import statistics
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import paths
@@ -271,6 +271,21 @@ class Store:
     def close(self) -> None:
         self.db.close()
 
+    def synced(self, repo: str, workflow: str | None) -> set[date]:
+        """UTC days whose finished runs `sync` listed in full for `workflow` (None = all)."""
+        with self.lock:
+            row = self.db.execute("SELECT value FROM meta WHERE key = ?",
+                                  (_synced_key(repo, workflow),)).fetchone()
+        return {date.fromisoformat(d) for d in json.loads(row["value"])} if row else set()
+
+    def mark_synced(self, repo: str, workflow: str | None, days: set[date]) -> None:
+        if not days:
+            return
+        merged = sorted(self.synced(repo, workflow) | set(days))
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                            (_synced_key(repo, workflow), json.dumps([d.isoformat() for d in merged])))
+
     def has_run(self, run_id: int, attempt: int | None) -> bool:
         with self.lock:
             row = self.db.execute(
@@ -388,13 +403,66 @@ def record_snapshot(store: Store, gh, repo: str, runs: list[dict], jobs_by_run: 
     return recorded
 
 
+def _synced_key(repo: str, workflow: str | None) -> str:
+    return f"synced:{repo}:{workflow or '*'}"
+
+
+# A day counts as synced only once its runs have had time to finish: a run still going when
+# the day was listed would otherwise be missed for good.
+SETTLE = timedelta(hours=6)
+
+
+def utc_days(since: datetime, until: datetime) -> list[date]:
+    """The UTC days that [since, until) touches (the API's `created` filter is per UTC day)."""
+    day, end = since.astimezone(timezone.utc).date(), until.astimezone(timezone.utc)
+    out = []
+    while datetime(day.year, day.month, day.day, tzinfo=timezone.utc) < end:
+        out.append(day)
+        day += timedelta(days=1)
+    return out
+
+
+def _settled(day: date, now: datetime) -> bool:
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(days=1) + SETTLE <= now
+
+
+def synced_days(store: Store, repo: str, workflows: list[str] | None) -> set[date]:
+    """Days synced for every one of `workflows` (or for all workflows at once)."""
+    each = [store.synced(repo, w) for w in workflows or [None]]
+    return set.intersection(*each) | store.synced(repo, None)
+
+
+def missing_days(store: Store, repo: str, workflows: list[str] | None, since: datetime,
+                 until: datetime, covered: set[date] = frozenset(), now: datetime | None = None
+                 ) -> list[date]:
+    """Settled days of the window that no sync has listed: the history may lack runs there
+    (the panel records only the runs that finish while it is open)."""
+    now = now or now_utc()
+    done = synced_days(store, repo, workflows) | set(covered)
+    return [d for d in utc_days(since, min(until, now)) if _settled(d, now) and d not in done]
+
+
+def day_ranges(days: list[date]) -> str:
+    """`2026-12-01..2026-12-03, 2026-12-07`."""
+    parts, start, prev = [], None, None
+    for d in sorted(days) + [None]:
+        if start is not None and (d is None or d != prev + timedelta(days=1)):
+            parts.append(start.isoformat() if start == prev else f"{start}..{prev}")
+            start = None
+        if d is not None and start is None:
+            start = d
+        prev = d
+    return ", ".join(parts)
+
+
 def list_completed_runs(gh, repo: str, workflows: list[str] | None, since: datetime,
-                        until: datetime | None = None) -> list[dict]:
-    """Finished runs, queried day by day: the GitHub API caps each filter at 1000 results."""
+                        until: datetime | None = None, days: list[date] | None = None
+                        ) -> list[dict]:
+    """Finished runs, queried day by day: the GitHub API caps each filter at 1000 results.
+    `days` restricts the listing to those UTC days."""
     until = until or now_utc()
     runs: dict[int, dict] = {}
-    day = since.date()
-    while day <= until.date():
+    for day in days if days is not None else utc_days(since, until):
         created = day.isoformat()
         for wf in workflows or [None]:
             page = 1
@@ -409,7 +477,6 @@ def list_completed_runs(gh, repo: str, workflows: list[str] | None, since: datet
                 if len(batch) < 100:
                     break
                 page += 1
-        day += timedelta(days=1)
     return sorted(runs.values(), key=lambda r: r["created_at"])
 
 
@@ -444,16 +511,22 @@ def _wait_short_limit(exc: RateLimited, sleep=time.sleep) -> bool:
 
 def sync(gh, store: Store, repo: str, workflows: list[str] | None, days: int,
          progress=None, rate_floor: int = RATE_FLOOR, since: datetime | None = None,
-         until: datetime | None = None, workers: int = 8, sleep=time.sleep) -> dict:
-    """Fetches the finished runs of the last `days` days (or of [`since`, `until`]).
+         until: datetime | None = None, workers: int = 8, sleep=time.sleep,
+         only_days: list[date] | None = None) -> dict:
+    """Fetches the finished runs of the last `days` days (or of [`since`, `until`];
+    `only_days` lists just those UTC days).
 
-    Returns {seen, recorded, failed, deferred}: `failed` = runs whose API call failed
-    3 times; `deferred` = runs not fetched because the rate limit reached
+    Returns {seen, recorded, failed, deferred, covered}: `failed` = runs whose API call
+    failed 3 times; `deferred` = runs not fetched because the rate limit reached
     `rate_floor`. Both are retried by the next sync (only recorded runs are skipped).
-    A short (secondary) rate limit is waited out, up to 3 times per run.
+    `covered` = days listed with every run recorded; the settled ones are remembered
+    (`synced_days`), so a later sync can skip them. A short (secondary) rate limit is
+    waited out, up to 3 times per run.
     """
     since = since or now_utc() - timedelta(days=days)
-    runs = list_completed_runs(gh, repo, workflows, since, until)
+    until_ = until or now_utc()
+    listed = only_days if only_days is not None else utc_days(since, until_)
+    runs = list_completed_runs(gh, repo, workflows, since, until, days=only_days)
     todo = [r for r in runs if not store.has_run(r["id"], r.get("run_attempt"))]
     stop = threading.Event()
 
@@ -474,17 +547,22 @@ def sync(gh, store: Store, repo: str, workflows: list[str] | None, days: int,
         return run, "deferred"
 
     out = {"seen": len(runs), "recorded": 0, "failed": 0, "deferred": 0}
+    incomplete: set[date] = set()
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for i, (run, jobs) in enumerate(pool.map(fetch, todo), 1):
-            if jobs == "deferred":
-                out["deferred"] += 1
-            elif jobs is None:
-                out["failed"] += 1
+            if jobs in ("deferred", None):
+                out["deferred" if jobs else "failed"] += 1
+                created = parse_ts(run.get("created_at"))
+                incomplete |= {created.astimezone(timezone.utc).date()} if created else set(listed)
             else:
                 store.record(repo, run, jobs)
                 out["recorded"] += 1
             if progress:
                 progress(i, len(todo))
+    out["covered"] = set(listed) - incomplete
+    now = now_utc()
+    for wf in workflows or [None]:
+        store.mark_synced(repo, wf, {d for d in out["covered"] if _settled(d, now)})
     return out
 
 

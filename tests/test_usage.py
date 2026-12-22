@@ -209,15 +209,15 @@ class StoreAndCliTest(unittest.TestCase):
             ctx = cli.Context("github", None, "acme/app", None)
             with mock.patch.object(cli, "_metrics_store", return_value=(ctx, [], store)), \
                     mock.patch("sys.stdout") as stdout:
-                code = cli.main(["usage", "--since", "2026-11-30", "--until", "2026-12-03",
-                                 "--phase", "E1=2026-11-30T00:00", "--html", str(out)])
+                code = cli.main(["usage", "--offline", "--since", "2026-11-30", "--until",
+                                 "2026-12-03", "--phase", "E1=2026-11-30T00:00", "--html", str(out)])
             self.assertEqual(code, 0)
             printed = "".join(c.args[0] for c in stdout.write.call_args_list)
             self.assertIn("self-hosted share: 77%", printed)
             self.assertIn("<svg", out.read_text(encoding="utf-8"))
             with mock.patch.object(cli, "_metrics_store", return_value=(ctx, [], store)), \
                     mock.patch("sys.stderr"):
-                self.assertEqual(cli.main(["metrics", "usage", "--since", "2025-01-01",
+                self.assertEqual(cli.main(["metrics", "usage", "--offline", "--since", "2025-01-01",
                                            "--until", "2025-01-02"]), 1)
 
 
@@ -268,6 +268,130 @@ class SyncWindowTest(unittest.TestCase):
             out = metrics.sync(Fake(), metrics.Store(":memory:"), "acme/app", None, 0,
                                sleep=lambda s: self.fail("should not wait"))
         self.assertEqual(out["deferred"], 1)
+
+
+D = __import__("datetime").date
+
+
+class CoverageTest(unittest.TestCase):
+    """Which days the history holds in full, and the warning when it does not."""
+    NOW = datetime(2026, 12, 10, 3, 0, tzinfo=UTC)  # the 9th ended 3 h ago: not settled
+
+    def test_utc_days_and_ranges(self):
+        self.assertEqual(metrics.utc_days(T0, T0 + timedelta(days=2)),
+                         [D(2026, 12, 1), D(2026, 12, 2), D(2026, 12, 3)])
+        self.assertEqual(metrics.day_ranges([D(2026, 12, 3), D(2026, 12, 1), D(2026, 12, 2),
+                                             D(2026, 12, 7)]),
+                         "2026-12-01..2026-12-03, 2026-12-07")
+        self.assertEqual(metrics.day_ranges([]), "")
+
+    def test_missing_days_skip_synced_and_unsettled_days(self):
+        store = metrics.Store(":memory:")
+        since = datetime(2026, 12, 7, tzinfo=UTC)
+        self.assertEqual(metrics.missing_days(store, "acme/app", None, since, self.NOW, now=self.NOW),
+                         [D(2026, 12, 7), D(2026, 12, 8)])  # the 9th still settles, the 10th is today
+        store.mark_synced("acme/app", "test.yml", {D(2026, 12, 7)})
+        self.assertEqual(metrics.missing_days(store, "acme/app", ["test.yml"], since, self.NOW,
+                                              covered={D(2026, 12, 8)}, now=self.NOW), [])
+        # synced for one workflow is not synced for all of them; synced for all covers each
+        self.assertEqual(metrics.missing_days(store, "acme/app", None, since, self.NOW, now=self.NOW),
+                         [D(2026, 12, 7), D(2026, 12, 8)])
+        store.mark_synced("acme/app", None, {D(2026, 12, 8)})
+        self.assertEqual(metrics.synced_days(store, "acme/app", ["test.yml", "lint.yml"]),
+                         {D(2026, 12, 8)})
+
+    def test_sync_remembers_settled_complete_days_only(self):
+        class Fake:
+            rate_remaining = 5000
+
+            def run_jobs(self, repo, rid, filter="latest"):
+                if rid == 2:
+                    raise RuntimeError("502")
+                return []
+
+        runs = [{"id": 1, "created_at": "2026-12-08T10:00:00Z", "run_attempt": 1},
+                {"id": 2, "created_at": "2026-12-09T10:00:00Z", "run_attempt": 1}]
+        store = metrics.Store(":memory:")
+        days = [D(2026, 12, 8), D(2026, 12, 9)]
+        with mock.patch.object(metrics, "list_completed_runs", return_value=runs) as listing, \
+                mock.patch.object(metrics, "now_utc", return_value=self.NOW), \
+                mock.patch.object(metrics.time, "sleep"):
+            out = metrics.sync(Fake(), store, "acme/app", ["test.yml"], 0,
+                               since=datetime(2026, 12, 8, tzinfo=UTC), until=self.NOW,
+                               only_days=days)
+        self.assertEqual(listing.call_args.kwargs["days"], days)
+        self.assertEqual(out["covered"], {D(2026, 12, 8)})  # the 9th has a failed run
+        self.assertEqual(store.synced("acme/app", "test.yml"), {D(2026, 12, 8)})
+
+
+class UsageSyncCliTest(unittest.TestCase):
+    """`usage` fetches only the days not synced yet; --offline fetches nothing."""
+
+    def run_cli(self, store, argv, sync_out=None, sync_error=None):
+        ctx = mock.Mock(provider="github", repo="acme/app")
+        sync = mock.Mock(return_value=sync_out, side_effect=sync_error)
+        with mock.patch.object(cli, "_metrics_store", return_value=(ctx, [], store)), \
+                mock.patch.object(metrics, "sync", sync), \
+                mock.patch("sys.stdout") as stdout, mock.patch("sys.stderr") as stderr:
+            code = cli.main(argv)
+        text = lambda s: "".join(c.args[0] for c in s.write.call_args_list)  # noqa: E731
+        return code, sync, text(stdout), text(stderr)
+
+    def seeded(self):
+        store = metrics.Store(":memory:")
+        StoreAndCliTest.seed(None, store)
+        return store
+
+    def test_fetches_only_unsynced_days_then_warns_about_what_is_left(self):
+        store = self.seeded()
+        store.mark_synced("acme/app", None, {D(2026, 12, 1)})
+        argv = ["usage", "--since", "2026-12-01", "--until", "2026-12-02", "--html", "-"]
+        with tempfile.TemporaryDirectory() as tmp:
+            argv[-1] = str(Path(tmp) / "u.html")
+            code, sync, out, err = self.run_cli(
+                store, argv, {"seen": 3, "recorded": 0, "failed": 0, "deferred": 1,
+                              "covered": {D(2026, 12, 3)}})
+            page = Path(argv[-1]).read_text(encoding="utf-8")
+        self.assertEqual(code, 0)
+        asked = sync.call_args.kwargs["only_days"]
+        self.assertNotIn(D(2026, 12, 1), asked)
+        self.assertIn(D(2026, 12, 2), asked)
+        self.assertIn("not synced yet", err)
+        self.assertIn("1 deferred", err)
+        self.assertIn("never synced (2026-12-02)", out)
+        self.assertIn('class="banner"', page)
+        self.assertIn("Generated with <code>", page)
+        self.assertIn("usage --since 2026-12-01", page)
+
+    def test_offline_never_fetches_and_a_failed_fetch_still_reports(self):
+        store = self.seeded()
+        code, sync, out, _ = self.run_cli(
+            store, ["usage", "--offline", "--since", "2026-12-01", "--until", "2026-12-02"])
+        self.assertEqual(code, 0)
+        sync.assert_not_called()
+        self.assertIn("Fill them with `", out)
+        self.assertNotIn("--offline", out.split("Fill them with")[1].split("`")[1])
+        code, _, out, err = self.run_cli(
+            store, ["usage", "--since", "2026-12-01", "--until", "2026-12-02"],
+            sync_error=RuntimeError("no token"))
+        self.assertEqual(code, 0)
+        self.assertIn("Could not fetch (no token)", err)
+        self.assertIn("self-hosted share", out)
+
+
+class DiscoverabilityTest(unittest.TestCase):
+    def test_help_lists_common_tasks(self):
+        text = cli.build_parser().format_help()
+        self.assertIn("common tasks:", text)
+        for cmd in ("usage --html usage.html", "metrics sync", "metrics html", "--phase"):
+            self.assertIn(cmd, text)
+
+    def test_dashboard_carries_warning_and_footer_escaped(self):
+        from ci_pulse import dashboard
+        page = dashboard.render({"repo": "acme/app"}, warning="3 days <missing>",
+                                footer="Generated with `x`")
+        self.assertIn('<p class="banner">3 days &lt;missing&gt;</p>', page)
+        self.assertIn('<footer class="how">Generated with `x`</footer>', page)
 
 
 if __name__ == "__main__":

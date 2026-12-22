@@ -10,6 +10,7 @@ the latest green jobs of each gate × runner (`STEP_SAMPLE`), enough for medians
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from datetime import datetime, timezone
@@ -120,10 +121,16 @@ def collect(store, repo: str, since: datetime, hide_steps: list[str] | None = No
     }
 
 
-def render(data: dict) -> str:
-    """The HTML page with `data` inside. `</` is escaped so no value can end the script."""
+def render(data: dict, warning: str | None = None, footer: str | None = None) -> str:
+    """The HTML page with `data` inside. `</` is escaped so no value can end the script.
+    `warning` shows above the charts, `footer` below them (plain text)."""
     payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
     page = TEMPLATE.read_text(encoding="utf-8")
     title = f"ci-pulse · {data['repo']}"
-    return (page.replace("/*__DATA__*/null", payload)
+    page = (page.replace("/*__DATA__*/null", payload)
                 .replace("__TITLE__", title.replace("&", "&amp;").replace("<", "&lt;")))
+    if warning:
+        page = page.replace("<main>", '<main>\n<p class="banner">' + html.escape(warning) + "</p>", 1)
+    if footer:
+        page = page.replace("</main>", '<footer class="how">' + html.escape(footer) + "</footer>\n</main>", 1)
+    return page
