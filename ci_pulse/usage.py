@@ -343,7 +343,7 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}
 .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-weight:600;font-size:12.5px}
+th:first-child,td:first-child{text-align:left}th{white-space:normal;vertical-align:bottom;color:var(--muted);font-weight:600;font-size:12.5px}
 .scroll{overflow-x:auto}svg text{fill:var(--fg);font:11px system-ui,sans-serif}
 svg .muted{fill:var(--muted)}.hosted{fill:var(--hosted)}.self{fill:var(--self)}
 .axis{stroke:var(--line)}.warn{fill:var(--warn)}
@@ -401,7 +401,7 @@ def _hbars(rows: list[tuple[str, float, float, str]], unit: str = "h") -> str:
     if not rows:
         return '<p class="note">Nothing to show.</p>'
     w, row_h, label_w, note_w = 1050, 22, 230, 230
-    plot_w = w - label_w - note_w - 10
+    plot_w = w - label_w - note_w - 60  # room for the longest bar's value before the note
     peak = max(s + h for _, s, h, _ in rows) or 1
     h = row_h * len(rows) + 6
     parts = [f'<svg viewBox="0 0 {w} {h}" width="100%" role="img">']

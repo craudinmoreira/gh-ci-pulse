@@ -6,3 +6,4 @@ dist/
 .venv/
 .ci-pulse.profile.json
 ci-pulse-metrics/
+ci-pulse-demo-*.html
