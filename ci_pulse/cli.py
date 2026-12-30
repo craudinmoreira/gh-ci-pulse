@@ -64,6 +64,9 @@ def main(argv: list[str]) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    finally:
+        if getattr(args, "store", None):
+            args.store.close()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -569,7 +572,11 @@ def cmd_watch(args) -> int:
 
     store = open_store(cfgs)
     if args.once or not sys.stdin.isatty() or not sys.stdout.isatty():
-        snap = record(store, gh, cfgs, fetch(gh, cfgs, Snapshot()))
+        try:
+            snap = record(store, gh, cfgs, fetch(gh, cfgs, Snapshot()))
+        finally:
+            if store:
+                store.close()
         cols = shutil.get_terminal_size((120, 40)).columns
         if not sys.stdout.isatty():
             theme = Theme(color=False)
@@ -998,7 +1005,8 @@ def _metrics_store(args):
     except FileNotFoundError:
         cfgs = []
     path = cfgs[0].resolved_metrics_path() if cfgs else metrics_mod.default_path(ctx.provider)
-    return ctx, cfgs, metrics_mod.Store(path)
+    args.store = metrics_mod.Store(path)  # closed by `main`
+    return ctx, cfgs, args.store
 
 
 def cmd_metrics_path(args) -> int:
