@@ -32,13 +32,13 @@ def job(alias, state, steps, runner=None, hosted=False, total=300, elapsed=200, 
 def scene() -> RunView:
     """Like a real panel: a step past its median, a long step name, runners of both kinds."""
     dial = StepView("Dialyzer", RUNNING, 158, 489)
-    run = RunView(1, "", "#971", "feat(reports): observed timeseries for plants", "alice",
+    run = RunView(1, "", "#482", "feat(orders): export the order history as CSV", "alice",
                   "pull_request", False, RUNNING, 966, 54, workflow="CI",
                   gate=Gate(base="main", review="approved", approved_by=("bob",), threads=4))
     run.bar_jobs = [
         job("checks", RUNNING, [StepView("a", DONE, 100, 100), dial], "github", hosted=True),
-        job("test", FAILED, [StepView("Auditoria de dependencias", FAILED, 40, 40)],
-            "linux-notebook-01", elapsed=160),
+        job("test", FAILED, [StepView("Audit all the dependencies", FAILED, 40, 40)],
+            "linux-builder-01", elapsed=160),
         job("boot", DONE, [StepView("a", DONE, 300, 300)], "github", hosted=True, elapsed=394),
     ]
     run.other_jobs = [("CI plan", DONE)]
@@ -75,17 +75,17 @@ class CompactRunTest(unittest.TestCase):
             return next(l for l in plain_lines(scene(), cols) if l.lstrip().startswith(alias))
         self.assertTrue(line(60, "checks").endswith("▶ Dialyzer +5m31s · ~1m00s"))
         self.assertTrue(line(50, "checks").endswith("▶ +5m31s · ~1m00s"))  # name first to go
-        self.assertIn("✗ Auditoria", line(60, "test"))
+        self.assertIn("✗ Audit", line(60, "test"))
         self.assertTrue(line(50, "test").endswith("· 2m40s"))
 
     def test_hosted_runners_leave_the_job_line_self_hosted_stay(self):
         text = "\n".join(plain_lines(scene(), 60))
         self.assertNotIn("@github", text)
-        self.assertIn("@linux-note…", text)
+        self.assertIn("@linux-buil…", text)
 
     def test_header_keeps_title_and_eta(self):
         head = plain_lines(scene(), 60)[0]
-        self.assertTrue(head.startswith(" ▶ CI #971 feat(reports)"))
+        self.assertTrue(head.startswith(" ▶ CI #482 feat(orders)"))
         self.assertTrue(head.endswith("16m06s · ~54s"))
 
     def test_merge_line_says_the_same_in_fewer_words(self):

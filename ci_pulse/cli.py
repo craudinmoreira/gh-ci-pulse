@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -49,14 +50,22 @@ def _utf8_output() -> None:
                 pass
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], demo: Context | None = None) -> int:
+    """`demo`: the made-up repository to run the command on (see `run_demo`)."""
     _utf8_output()
+    if demo is None and argv[:1] == ["demo"] and argv[1:2] not in (["-h"], ["--help"]):
+        try:
+            return run_demo(argv[1:])
+        except KeyboardInterrupt:
+            return 130
     parser = build_parser()
-    commands = {"watch", "calibrate", "init", "profile", "metrics", "usage"}
+    commands = {"watch", "calibrate", "init", "profile", "metrics", "usage", "demo"}
     if not argv or (argv[0] not in commands and argv[0] not in ("-h", "--help", "--version")):
         argv = ["watch", *argv]  # `gh ci-pulse --all` == `gh ci-pulse watch --all`
     args = parser.parse_args(argv)
-    args.command_line = " ".join([prog(), *map(shlex.quote, argv)])  # shown in HTML reports
+    args.demo = demo
+    args.command_line = " ".join([prog(), *(["demo"] if demo else []),
+                                  *map(shlex.quote, argv)])  # shown in HTML reports
     try:
         return args.func(args)
     except (CliError, FileNotFoundError, ValueError) as exc:
@@ -154,7 +163,62 @@ def build_parser() -> argparse.ArgumentParser:
     mp.set_defaults(func=cmd_metrics_path)
     _usage_args(msub.add_parser("usage", parents=[common], help=USAGE_HELP))
     _usage_args(sub.add_parser("usage", parents=[common], help=USAGE_HELP + " (= metrics usage)"))
+    d = sub.add_parser("demo", help="the panel and the reports with made-up data (no network, "
+                                    "no repository), for a tour or screenshots",
+                       description=DEMO_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    d.set_defaults(func=lambda args: run_demo([]))
     return p
+
+
+DEMO_HELP = """\
+Runs a command on a made-up repository (acme/storefront): the same panel and reports,
+with no network access and without reading or writing your configuration or history.
+
+  demo                             live panel
+  demo metrics                     history report in the terminal
+  demo metrics html                history charts (./ci-pulse-demo-metrics.html)
+  demo usage                       hosted vs self-hosted report in the terminal
+  demo usage --html usage.html     the same, also as a page
+
+The options of each command work as usual (demo --columns 1, demo usage --since ...)."""
+
+
+def run_demo(argv: list[str]) -> int:
+    """Runs `argv` over made-up data, in a temporary folder removed at the end."""
+    from . import demo
+    if not argv or argv[0].startswith("-"):
+        argv = ["watch", *argv]
+    if argv[0] not in ("watch", "profile", "metrics", "usage") or argv[:2] == ["metrics", "sync"]:
+        print(f"{prog()}: `demo` runs watch, profile, metrics and usage; there is nothing to "
+              f"{argv[1] if argv[0] == 'metrics' else argv[0]} in it", file=sys.stderr)
+        return 2
+    now = now_utc()
+    if "usage" in argv[:2]:
+        if "--offline" not in argv:
+            argv = [*argv, "--offline"]
+        if not any(a.split("=")[0] == "--phase" for a in argv):
+            for name, start in demo.milestones(now):
+                argv += ["--phase", f"{name}={start:%Y-%m-%dT%H:%M}"]
+    elif argv[:2] == ["metrics", "html"] and not any(a.split("=")[0] == "--out" for a in argv):
+        argv = [*argv, "--out", "ci-pulse-demo-metrics.html"]  # must outlive the folder
+    client = demo.DemoClient(now)
+    ctx = Context("github", None, demo.REPO, None, client)
+    root = Path(tempfile.mkdtemp(prefix="ci-pulse-demo-"))
+    paths.use(root)
+    try:
+        target = config_mod.global_config_path(demo.REPO)
+        target.parent.mkdir(parents=True)
+        target.write_text(demo.CONFIG, encoding="utf-8")
+        store = metrics_mod.Store(metrics_mod.default_path())
+        demo.seed(store, now)
+        store.close()
+        for cfg in config_mod.load(demo.REPO, None, None):
+            data = build_profile_for(cfg, ctx, "history", cfg.profile_runs)
+            Profile(data).save(cfg.resolved_profile_path(None))
+        return main(argv, demo=ctx)
+    finally:
+        paths.use(None)
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def recipes() -> str:
@@ -172,6 +236,7 @@ def recipes() -> str:
         (f"{p} metrics sync", "fetch the finished runs of the last 30 days into the history"),
         ("", "(the panel records runs only while it is open)"),
         (f"{p} metrics export", "the history as CSV"),
+        (f"{p} demo", "the panel with made-up data; also demo metrics html, demo usage"),
     ]
     width = max(len(c) for c, d in rows if d is not None and c)
     lines = ["common tasks:"]
@@ -233,12 +298,17 @@ class Context:
     hostname: str | None
     repo: str
     root: str | None
+    fake: object = None  # demo mode: stands in for the API client
 
     def client(self, conditional: bool = True):
+        if self.fake:
+            return self.fake
         return providers.client(self.provider, self.hostname, conditional)
 
 
 def _context(args) -> Context:
+    if getattr(args, "demo", None):
+        return args.demo
     provider, hostname, repo = providers.resolve(args.provider, args.repo, args.hostname)
     root = git_root() if not repo else None
     if not repo:

@@ -34,6 +34,7 @@ gh ci-pulse usage --workflow test.yml --phase before=2026-12-01T00:00 --phase af
 gh ci-pulse metrics html                     # charts of job and step durations, last 30 days
 gh ci-pulse metrics sync                     # fetch the last 30 days of finished runs into the history
 gh ci-pulse metrics export                   # the history as CSV
+gh ci-pulse demo                             # the panel with made-up data (see Demo mode)
 ```
 
 No dependencies beyond Python 3.9+ (standard library only) and your provider's CLI,
@@ -113,13 +114,13 @@ layout that keeps the same facts in fewer cells, rather than cutting the line's 
 runners @github ×3
 
 ● alice (2, 1 running)
- ▶ CI #971 feat(reports): observed timeserie…  16m06s · ~54s
-    checks ██████░ ▶ Dialyzer +5m31s · ~1m00s
-    test   ████████▒▒░░ ▶ Cobertura (relatorio) · ~5m00s
+ ▶ CI #482 feat(orders): export the order hi…  16m06s · ~54s
+    checks ██████░ ▶ Type check +5m31s · ~1m00s
+    test   ████████▒▒░░ ▶ Upload coverage · ~5m00s
     boot   ████████ ✓ 6m34s
     merge  ✓ @bob · 4 threads
- ✗ CI #963 feat(plant3d): active temperature overlay  13m21s
-    checks @linux-note… ███ ✗ Auditoria de deps · 2m40s
+ ✗ CI #475 feat(checkout): saved addresses in the cart  13m21s
+    checks @linux-buil… ███ ✗ Audit dependencies · 2m40s
 08:17:04 · next in 3s · profile 26h00m · API 4812/5000
 m mine/all  b blocked  r refresh  c profile  l cols  q quit
 ```
@@ -458,6 +459,23 @@ limits and stops at `--rate-floor`, like `metrics sync`; completed runs already 
 history are never fetched again. If it fails (no network, no token), the report still
 comes out, from the history, with the missing days flagged. The first run on a long
 period lists every day once (one call per day, plus one per run not recorded yet).
+
+### Demo mode (`demo`)
+
+The same panel and reports over a made-up repository (`acme/storefront`), for a tour or
+for screenshots that show nobody's code. It needs no login, no network and no
+repository, and neither reads nor writes your configuration and history: everything
+lives in a temporary folder removed on exit.
+
+```sh
+gh ci-pulse demo                          # live panel; jobs advance in real time
+gh ci-pulse demo metrics                  # history report in the terminal
+gh ci-pulse demo metrics html             # history charts (./ci-pulse-demo-metrics.html)
+gh ci-pulse demo usage --html usage.html  # hosted vs self-hosted, before/after two CI changes
+```
+
+From a clone, without installing: `./gh-ci-pulse demo`. Each command takes its usual
+options (`demo --columns 1`, `demo metrics html --days 60`).
 
 ## Configuration (`.ci-pulse.toml`)
 
