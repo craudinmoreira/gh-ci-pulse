@@ -27,10 +27,10 @@ def job(name, status, runner=None, group=None, labels=("self-hosted", "Linux", "
 
 class StripRunnerTest(unittest.TestCase):
     def test_overlapping_anchored_rules_work_in_any_order(self):
-        rules = ["^tupi-system-health-", "^tupi-system-health-linux-"]
+        rules = ["^acme-ci-", "^acme-ci-linux-"]
         for order in (rules, rules[::-1]):
-            self.assertEqual(strip_runner("tupi-system-health-linux-01", order), "01")
-            self.assertEqual(strip_runner("tupi-system-health-mac-02", order), "mac-02")
+            self.assertEqual(strip_runner("acme-ci-linux-01", order), "01")
+            self.assertEqual(strip_runner("acme-ci-mac-02", order), "mac-02")
 
     def test_each_rule_runs_on_the_original_name(self):
         self.assertEqual(strip_runner("acme-linux-01-arm64", ["^acme-", "-arm64$"]), "linux-01")

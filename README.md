@@ -114,13 +114,13 @@ layout that keeps the same facts in fewer cells, rather than cutting the line's 
 runners @github ×3
 
 ● alice (2, 1 running)
- ▶ CI #971 feat(reports): observed timeserie…  16m06s · ~54s
-    checks ██████░ ▶ Dialyzer +5m31s · ~1m00s
-    test   ████████▒▒░░ ▶ Cobertura (relatorio) · ~5m00s
+ ▶ CI #482 feat(orders): export the order hi…  16m06s · ~54s
+    checks ██████░ ▶ Type check +5m31s · ~1m00s
+    test   ████████▒▒░░ ▶ Upload coverage · ~5m00s
     boot   ████████ ✓ 6m34s
     merge  ✓ @bob · 4 threads
- ✗ CI #963 feat(plant3d): active temperature overlay  13m21s
-    checks @linux-note… ███ ✗ Auditoria de deps · 2m40s
+ ✗ CI #475 feat(checkout): saved addresses in the cart  13m21s
+    checks @linux-buil… ███ ✗ Audit dependencies · 2m40s
 08:17:04 · next in 3s · profile 26h00m · API 4812/5000
 m mine/all  b blocked  r refresh  c profile  l cols  q quit
 ```

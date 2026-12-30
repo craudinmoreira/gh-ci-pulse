@@ -30,12 +30,12 @@ class CollectTest(unittest.TestCase):
         self.store = metrics.Store(":memory:")
         self.addCleanup(self.store.close)
         self.since = now_utc() - timedelta(days=30)
-        self.store.record(REPO, run(1), [job(11, "test", "acme-linux-large", dur=600),
+        self.store.record(REPO, run(1), [job(11, "test", "acme-linux-01", dur=600),
                                          job(12, "checks", "GitHub Actions 7", dur=200)])
         self.store.record(REPO, run(2, "failure"), [
-            job(21, "test", "acme-linux-large", "failure", dur=400, failed_step="Run tests"),
-            job(22, "checks", "acme-linux-note", dur=240)])
-        self.store.record(REPO, run(3), [job(31, "test", "acme-linux-note", dur=800),
+            job(21, "test", "acme-linux-01", "failure", dur=400, failed_step="Run tests"),
+            job(22, "checks", "acme-linux-02", dur=240)])
+        self.store.record(REPO, run(3), [job(31, "test", "acme-linux-02", dur=800),
                                          job(32, "boot", "", "skipped", group="Default")])
 
     def collect(self, **kw):
@@ -45,10 +45,10 @@ class CollectTest(unittest.TestCase):
         data = self.collect(runner_strip=["^acme-"])
         jobs = data["jobs"]
         self.assertEqual(len(jobs["t"]), 5)  # the skipped job never got a runner
-        self.assertEqual(sorted(data["runners"]), ["github", "linux-large", "linux-note"])
+        self.assertEqual(sorted(data["runners"]), ["github", "linux-01", "linux-02"])
         self.assertEqual(sorted(data["gates"]), ["checks", "test"])
         hosted = {data["runners"][r]: h for r, h in zip(jobs["r"], jobs["h"])}
-        self.assertEqual(hosted, {"github": 1, "linux-large": 0, "linux-note": 0})
+        self.assertEqual(hosted, {"github": 1, "linux-01": 0, "linux-02": 0})
         self.assertEqual(sorted(jobs["d"]), [200, 240, 400, 600, 800])
         self.assertEqual(sorted(jobs["o"]), ["f", "s", "s", "s", "s"])
         failed = jobs["o"].index("f")
@@ -67,7 +67,7 @@ class CollectTest(unittest.TestCase):
 
     def test_step_sample_is_capped_per_gate_and_runner(self):
         for rid in range(10, 16):
-            self.store.record(REPO, run(rid), [job(rid * 10, "test", "acme-linux-note", dur=300)])
+            self.store.record(REPO, run(rid), [job(rid * 10, "test", "acme-linux-02", dur=300)])
         with mock.patch.object(dashboard, "STEP_SAMPLE", 2):
             data = self.collect()
         per_job = {}
@@ -111,7 +111,7 @@ class RenderTest(unittest.TestCase):
 class CommandTest(unittest.TestCase):
     def test_writes_the_file_without_opening_it(self):
         store = metrics.Store(":memory:")
-        store.record(REPO, run(1), [job(11, "test", "linux-large", dur=600)])
+        store.record(REPO, run(1), [job(11, "test", "linux-01", dur=600)])
         ctx = mock.Mock(repo=REPO, provider="github")
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(cli, "_metrics_store", return_value=(ctx, [], store)), \

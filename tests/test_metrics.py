@@ -52,18 +52,18 @@ class StoreTest(unittest.TestCase):
         self.since = now_utc() - timedelta(days=30)
 
     def seed(self):
-        self.store.record(REPO, run(1), [job(11, "test", "linux-large", dur=600),
+        self.store.record(REPO, run(1), [job(11, "test", "linux-01", dur=600),
                                          job(12, "checks", "GitHub Actions 7", dur=200)])
         self.store.record(REPO, run(2, "failure"), [
-            job(21, "test", "linux-large", "failure", dur=400, failed_step="Run tests"),
-            job(22, "checks", "linux-note", dur=240)])
-        self.store.record(REPO, run(3), [job(31, "test", "linux-note", dur=800),
+            job(21, "test", "linux-01", "failure", dur=400, failed_step="Run tests"),
+            job(22, "checks", "linux-02", dur=240)])
+        self.store.record(REPO, run(3), [job(31, "test", "linux-02", dur=800),
                                          job(32, "boot", "", "skipped", group="Default")])
 
     def test_runner_summary_counts_success_and_failure_per_self_hosted_runner(self):
         self.seed()
         rows = {r["runner"]: r for r in metrics.runner_report(self.store, REPO, self.since)}
-        large = rows["linux-large"]
+        large = rows["linux-01"]
         self.assertEqual((large["jobs"], large["success"], large["failure"]), (2, 1, 1))
         self.assertEqual(large["success_rate"], 0.5)
         self.assertEqual(large["median_queue_s"], 30)
@@ -75,20 +75,20 @@ class StoreTest(unittest.TestCase):
     def test_gate_report_uses_only_green_jobs_for_duration(self):
         self.seed()
         gates = metrics.gate_report(self.store, REPO, self.since, ["test", "checks"])
-        test_large = next(g for g in gates if g["job_name"] == "test" and g["runner"] == "linux-large")
+        test_large = next(g for g in gates if g["job_name"] == "test" and g["runner"] == "linux-01")
         self.assertEqual(test_large["median_s"], 600)  # the 400 s failure is left out
         self.assertEqual([g["job_name"] for g in gates][0], "test")  # requested order
 
     def test_failed_step_and_views(self):
         self.seed()
         failed = metrics.failed_steps_report(self.store, REPO, self.since)
-        self.assertEqual((failed[0]["runner"], failed[0]["failed_step"]), ("linux-large", "Run tests"))
+        self.assertEqual((failed[0]["runner"], failed[0]["failed_step"]), ("linux-01", "Run tests"))
         for view in metrics.VIEWS:
             self.store.query(f"SELECT * FROM {view}")  # all of them compile
         daily = self.store.query("SELECT SUM(minutes) AS m FROM v_billable_daily "
                                  "WHERE runner_class = 'github-hosted'")[0]
         self.assertEqual(daily["m"], 4)  # 200 s rounds up to 4 min
-        steps = self.store.query("SELECT * FROM v_step_by_runner WHERE runner = 'linux-large' "
+        steps = self.store.query("SELECT * FROM v_step_by_runner WHERE runner = 'linux-01' "
                                  "AND step_name = 'Run tests'")
         self.assertEqual(steps[0]["failure"], 1)
         kind = self.store.query("SELECT failure_kind FROM v_jobs WHERE job_id = 21")[0][0]
@@ -96,9 +96,9 @@ class StoreTest(unittest.TestCase):
 
     def test_failure_before_the_code_is_infra(self):
         self.store.record(REPO, run(5, "failure"), [
-            job(51, "test", "linux-large", "failure", failed_step="Initialize containers")])
+            job(51, "test", "linux-01", "failure", failed_step="Initialize containers")])
         rows = {r["runner"]: r for r in metrics.runner_report(self.store, REPO, self.since)}
-        self.assertEqual((rows["linux-large"]["failure"], rows["linux-large"]["infra_failure"]), (1, 1))
+        self.assertEqual((rows["linux-01"]["failure"], rows["linux-01"]["infra_failure"]), (1, 1))
 
     def test_skipped_job_without_runner_is_kept_but_out_of_runner_views(self):
         self.seed()
@@ -110,26 +110,26 @@ class StoreTest(unittest.TestCase):
     def test_record_snapshot_skips_unfinished_and_already_recorded(self):
         gh = FakeGh()
         runs = [run(1), run(2, None, status="in_progress")]
-        jobs = {1: [job(11, "test", "linux-large")],
-                2: [job(21, "test", "linux-large", None, status="in_progress")]}
+        jobs = {1: [job(11, "test", "linux-01")],
+                2: [job(21, "test", "linux-01", None, status="in_progress")]}
         self.assertEqual(metrics.record_snapshot(self.store, gh, REPO, runs, jobs), 1)
         self.assertEqual(metrics.record_snapshot(self.store, gh, REPO, runs, jobs), 0)
 
     def test_rerun_fetches_every_attempt(self):
         gh = FakeGh()
-        gh.all_jobs = [job(11, "test", "linux-large", "failure", attempt=1, failed_step="Run tests"),
-                       job(12, "test", "linux-note", attempt=2)]
+        gh.all_jobs = [job(11, "test", "linux-01", "failure", attempt=1, failed_step="Run tests"),
+                       job(12, "test", "linux-02", attempt=2)]
         metrics.record_snapshot(self.store, gh, REPO, [run(1, attempt=2)],
-                                {1: [job(12, "test", "linux-note", attempt=2)]})
+                                {1: [job(12, "test", "linux-02", attempt=2)]})
         rows = self.store.query("SELECT runner, conclusion FROM jobs ORDER BY job_id")
-        self.assertEqual([tuple(r) for r in rows], [("linux-large", "failure"), ("linux-note", "success")])
+        self.assertEqual([tuple(r) for r in rows], [("linux-01", "failure"), ("linux-02", "success")])
         reruns = self.store.query("SELECT reruns FROM v_run_daily")[0]["reruns"]
         self.assertEqual(reruns, 1)
 
     def test_sync_only_fetches_new_runs(self):
         gh = FakeGh()
         gh.repo_runs = [run(1), run(2)]
-        gh.all_jobs = [job(11, "test", "linux-large")]
+        gh.all_jobs = [job(11, "test", "linux-01")]
         self.assertEqual(_counts(metrics.sync(gh, self.store, REPO, None, 30)), {"seen": 2, "recorded": 2, "failed": 0, "deferred": 0})
         self.assertEqual(_counts(metrics.sync(gh, self.store, REPO, None, 30)), {"seen": 2, "recorded": 0, "failed": 0, "deferred": 0})
 
